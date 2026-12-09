@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import WechatGroupQrPage from '../WechatGroupQrPage'
@@ -13,13 +13,18 @@ const worldGroup = {
   updated_at: '2026-05-28T16:03:32Z',
 }
 
+function LoginPage() {
+  const [params] = useSearchParams()
+  return <div>站点登录页<span data-testid="login-next">{params.get('next')}</span></div>
+}
+
 function renderPage(entry: string) {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/qr/:slug" element={<WechatGroupQrPage />} />
         <Route path="/admin/qr" element={<WechatGroupQrPage adminMode />} />
-        <Route path="/login" element={<div>站点登录页</div>} />
+        <Route path="/login" element={<LoginPage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -136,13 +141,29 @@ describe('WechatGroupQrPage', () => {
     })
   })
 
-  it('redirects unauthenticated visitors to the site login page', async () => {
+  it('opens the edit form for the linked image key after a path rename', async () => {
+    localStorage.setItem('auth_token', 'site-admin-token')
+    const renamedGroup = { ...worldGroup, slug: 'world-community', path: '/qr/world-community' }
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ items: [renamedGroup] }),
+    })))
+
+    renderPage('/admin/qr?edit=wechat-group-qr')
+
+    expect(await screen.findByRole('heading', { name: '编辑二维码' })).toBeInTheDocument()
+    expect(screen.getByLabelText('二维码公开路径')).toHaveValue('world-community')
+    expect(screen.getByLabelText('二维码标题')).toHaveValue(renamedGroup.title)
+  })
+
+  it('redirects unauthenticated visitors to the site login page and preserves the edit link', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
-    renderPage('/admin/qr')
+    renderPage('/admin/qr?edit=wechat-group-qr')
 
-    expect(await screen.findByText('站点登录页')).toBeInTheDocument()
+    expect(await screen.findByTestId('login-next')).toHaveTextContent('/admin/qr?edit=wechat-group-qr')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
