@@ -167,7 +167,6 @@ function GroupImage({ group, adminFetch, version }: { group: QrGroup; adminFetch
     const controller = new AbortController()
     let objectUrl = ''
     async function load() {
-      setLoadState('loading')
       try {
         const response = await adminFetch(`${qrEndpoint(group.slug)}/image`, { signal: controller.signal })
         const blob = await response.blob()
@@ -241,6 +240,7 @@ function AdminQrPage() {
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
+      setLoadState('loading')
       try {
         const response = await adminFetch('qr-groups/admin', { signal: controller.signal })
         const { items } = (await response.json()) as { items: QrGroup[] }
