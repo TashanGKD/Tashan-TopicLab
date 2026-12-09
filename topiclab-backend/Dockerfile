@@ -69,6 +69,14 @@ RUN for i in 1 2 3; do \
     done; \
     exit 1
 
+# Only the TopicLab API image needs Feishu task access.
+ARG LARK_CLI_VERSION=""
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN if [ -n "$LARK_CLI_VERSION" ]; then \
+      npm install --global --no-audit --no-fund --registry "$NPM_REGISTRY" "@larksuite/cli@$LARK_CLI_VERSION" && \
+      lark-cli --version; \
+    fi
+
 COPY . .
 RUN python scripts/build_science_mcp_catalog_db.py && \
     python scripts/build_science_mcp_catalog_db.py --check && \

@@ -3,6 +3,8 @@ services:
     build:
       context: ./topiclab-backend
       args:
+        LARK_CLI_VERSION: ${LARK_CLI_VERSION:-1.0.100}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
         PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-docker.m.daocloud.io/library/python:3.11-slim}
         NODE_BASE_IMAGE: ${NODE_BASE_IMAGE:-docker.m.daocloud.io/library/node:20-slim}
         APT_MIRROR: ${APT_MIRROR:-http://mirrors.aliyun.com/debian}
