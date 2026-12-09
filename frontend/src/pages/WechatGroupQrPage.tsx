@@ -167,6 +167,7 @@ function GroupImage({ group, adminFetch, version }: { group: QrGroup; adminFetch
     const controller = new AbortController()
     let objectUrl = ''
     async function load() {
+      setLoadState('loading')
       try {
         const response = await adminFetch(`${qrEndpoint(group.slug)}/image`, { signal: controller.signal })
         const blob = await response.blob()
@@ -200,7 +201,9 @@ function GroupImage({ group, adminFetch, version }: { group: QrGroup; adminFetch
 
 function AdminQrPage() {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const requestedKey = new URLSearchParams(search).get('edit')
+  const returnTo = pathname + search
   const [groups, setGroups] = useState<QrGroup[]>([])
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
@@ -215,7 +218,7 @@ function AdminQrPage() {
   const deleteDialog = useRef<HTMLDialogElement>(null)
 
   const adminFetch = useCallback<AdminFetch>(async (path, init) => {
-    const login = () => navigate(`/login?next=${encodeURIComponent(pathname)}`, { replace: true })
+    const login = () => navigate(`/login?next=${encodeURIComponent(returnTo)}`, { replace: true })
     const token = tokenManager.get()
     if (!token) {
       login()
@@ -233,7 +236,7 @@ function AdminQrPage() {
       throw new Error(response.status === 403 ? '当前账号没有管理员权限' : await responseError(response))
     }
     return response
-  }, [navigate, pathname])
+  }, [navigate, returnTo])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -242,8 +245,14 @@ function AdminQrPage() {
         const response = await adminFetch('qr-groups/admin', { signal: controller.signal })
         const { items } = (await response.json()) as { items: QrGroup[] }
         if (controller.signal.aborted) return
+        const item = items.find((entry) => entry.key === requestedKey)
         setGroups(items)
+        setEditor(item ? { originalSlug: item.slug, path: item.slug, title: item.title } : EMPTY_EDITOR)
+        setFeedback(requestedKey && !item ? { message: '这个二维码已不存在', error: true } : null)
         setLoadState('ready')
+        if (item) requestAnimationFrame(() => {
+          if (!controller.signal.aborted) imageInput.current?.focus()
+        })
       } catch (error) {
         if (controller.signal.aborted) return
         setLoadError(error instanceof Error ? error.message : '列表加载失败')
@@ -252,7 +261,7 @@ function AdminQrPage() {
     }
     void load()
     return () => controller.abort()
-  }, [adminFetch])
+  }, [adminFetch, requestedKey])
 
   useEffect(() => {
     const dialog = deleteDialog.current
