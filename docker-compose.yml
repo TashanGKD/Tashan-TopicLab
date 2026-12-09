@@ -23,6 +23,8 @@ services:
       - AGENTID_CLIENT_ID=${AGENTID_CLIENT_ID:-hub_418d2a}
       - AGENTID_PUBLIC_BASE_URL=${AGENTID_PUBLIC_BASE_URL:-https://world.tashan.chat}
       - CRITIC_WORKER_URL=http://skillhub-critic-worker:8090
+      - LARKSUITE_CLI_CONFIG_DIR=/run/topiclab-feishu/profile
+      - LARKSUITE_CLI_DATA_DIR=/run/topiclab-feishu/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -31,6 +33,7 @@ services:
       - ${WORKSPACE_PATH:-./workspace}:/app/workspace
       - ${LIBS_PATH:-./backend/libs}:/app/libs:ro
       - ./.runtime/tashan-research-skills:/opt/critic/tashan-research-skills:ro
+      - ${TOPICLAB_FEISHU_PROFILE_PATH:-./.runtime/feishu}:/run/topiclab-feishu:ro
     networks:
       - app-network
       - critic-network

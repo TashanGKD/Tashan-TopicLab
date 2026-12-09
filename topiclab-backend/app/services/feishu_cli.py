@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
@@ -11,9 +12,16 @@ class FeishuCliError(RuntimeError):
     pass
 
 
+def _has_app_credentials() -> bool:
+    if os.getenv("LARKSUITE_CLI_APP_ID") and os.getenv("LARKSUITE_CLI_APP_SECRET"):
+        return True
+    config_dir = os.getenv("LARKSUITE_CLI_CONFIG_DIR")
+    return bool(config_dir and (Path(config_dir) / "config.json").is_file())
+
+
 def run_feishu_cli(*args: str) -> dict:
     """Call Feishu as the configured app, without an interactive user login."""
-    if not os.getenv("LARKSUITE_CLI_APP_ID") or not os.getenv("LARKSUITE_CLI_APP_SECRET"):
+    if not _has_app_credentials():
         raise FeishuCliError("Feishu application credentials are missing")
     try:
         result = subprocess.run(
@@ -49,7 +57,7 @@ def _verify_deployment() -> None:
         return
     print("[deploy] Feishu Task API is reachable from the TopicLab backend container.")
 
-    if not os.getenv("LARKSUITE_CLI_APP_ID") or not os.getenv("LARKSUITE_CLI_APP_SECRET"):
+    if not _has_app_credentials():
         print("::warning::Feishu app credentials are missing. Authenticated task access was not verified.")
         return
     try:
