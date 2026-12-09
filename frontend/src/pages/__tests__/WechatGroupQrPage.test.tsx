@@ -42,7 +42,7 @@ describe('WechatGroupQrPage', () => {
     renderPage('/qr/world-wechat-group')
 
     expect(await screen.findByRole('heading', { name: '他山世界交流群二维码' })).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/site/qr-groups/world-wechat-group')
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/site/qr-groups/world-wechat-group', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(screen.getByRole('img', { name: '他山世界交流群二维码' })).toHaveAttribute(
       'src',
       '/api/v1/site/assets/wechat-group-qr.webp',
@@ -120,8 +120,7 @@ describe('WechatGroupQrPage', () => {
 
     renderPage('/admin/qr')
 
-    const existingCard = await screen.findByRole('button', { name: /他山世界交流群二维码/ })
-    fireEvent.click(existingCard)
+    fireEvent.click(await screen.findByRole('button', { name: '编辑 他山世界交流群二维码' }))
     fireEvent.change(screen.getByLabelText('二维码公开路径'), { target: { value: 'world-community' } })
     fireEvent.change(screen.getByLabelText('二维码标题'), { target: { value: '他山世界新群' } })
     fireEvent.click(screen.getByRole('button', { name: '保存修改' }))

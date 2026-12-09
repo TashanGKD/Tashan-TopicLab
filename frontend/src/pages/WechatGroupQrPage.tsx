@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { clearAuthSession, tokenManager } from '../api/auth'
 
@@ -7,396 +7,484 @@ type QrGroup = {
   path: string
   title: string
   key: string
-  url: string
+  hidden?: boolean
   updated_at?: string | null
 }
 
-type RequestState = {
-  status: 'idle' | 'loading' | 'success' | 'error'
-  message: string
-}
-
-type EditorState = {
-  mode: 'create' | 'edit'
+type Editor = {
   originalSlug: string | null
   path: string
   title: string
-  image: File | null
 }
 
-const EMPTY_EDITOR: EditorState = {
-  mode: 'create',
-  originalSlug: null,
-  path: '',
-  title: '',
-  image: null,
-}
+type AdminFetch = (path: string, init?: RequestInit) => Promise<Response>
+
+const EMPTY_EDITOR: Editor = { originalSlug: null, path: '', title: '' }
+const RENEWAL_INTERVAL = 7 * 24 * 60 * 60 * 1000
+const PANEL = 'rounded-2xl border border-white/10 bg-[#181818]'
+const FIELD = 'block w-full rounded-xl border border-white/15 bg-black/25 px-3 py-2.5 text-sm text-zinc-100 outline-none focus:border-emerald-400/60'
+const BUTTON = 'rounded-lg border border-white/15 px-3 py-2 text-sm text-zinc-200 hover:bg-white/10 disabled:opacity-50'
+const PRIMARY = 'rounded-lg bg-emerald-400 px-3 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-300 disabled:opacity-50'
+const TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
 
 function buildApiUrl(path: string): string {
   return `${import.meta.env.BASE_URL}api/v1/site/${path}`
 }
 
-function buildAssetUrl(assetKey: string, version: number): string {
-  const baseUrl = buildApiUrl(`assets/${assetKey}.webp`)
-  return version ? `${baseUrl}?v=${version}` : baseUrl
+function assetUrl(group: QrGroup, version = 0): string {
+  const url = buildApiUrl(`assets/${group.key}.webp`)
+  return version ? `${url}?v=${version}` : url
 }
 
-function formatUpdatedAt(value: string | null): string {
-  if (!value) return '读取中...'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date)
+function qrEndpoint(slug: string): string {
+  return `qr-groups/${encodeURIComponent(slug)}`
+}
+
+function updatedAt(group: QrGroup): number {
+  return Date.parse(group.updated_at ?? '')
+}
+
+function formatUpdatedAt(group: QrGroup): string {
+  const time = updatedAt(group)
+  return Number.isFinite(time) ? TIME_FORMAT.format(time) : '时间未知'
 }
 
 async function responseError(response: Response): Promise<string> {
   try {
-    const payload = (await response.json()) as { detail?: string }
-    if (payload.detail) return payload.detail
+    const payload = (await response.json()) as { detail?: unknown }
+    if (typeof payload.detail === 'string' && payload.detail) return payload.detail
   } catch {
     // Fall through to the status-based message.
   }
   return `请求失败（HTTP ${response.status}）`
 }
 
-export default function WechatGroupQrPage({ adminMode = false }: { adminMode?: boolean }) {
+function PublicQrPage() {
   const { slug = '' } = useParams<{ slug: string }>()
-  const location = useLocation()
-  const navigate = useNavigate()
   const [group, setGroup] = useState<QrGroup | null>(null)
-  const [pageState, setPageState] = useState<RequestState>({ status: 'loading', message: '' })
-  const [adminGroups, setAdminGroups] = useState<QrGroup[]>([])
-  const [adminState, setAdminState] = useState<RequestState>({ status: 'idle', message: '' })
-  const [saveState, setSaveState] = useState<RequestState>({ status: 'idle', message: '' })
-  const [editor, setEditor] = useState<EditorState>(EMPTY_EDITOR)
-  const [imageVersion, setImageVersion] = useState(0)
+  const [loading, setLoading] = useState(true)
 
-  const loadCurrentGroup = useCallback(async () => {
-    setPageState({ status: 'loading', message: '' })
-    try {
-      const response = await fetch(buildApiUrl(`qr-groups/${encodeURIComponent(slug)}`))
-      if (!response.ok) throw new Error(await responseError(response))
-      const payload = (await response.json()) as QrGroup
-      setGroup(payload)
-      setPageState({ status: 'success', message: '' })
-    } catch (error) {
-      setGroup(null)
-      setPageState({ status: 'error', message: error instanceof Error ? error.message : '二维码不存在' })
+  useEffect(() => {
+    const controller = new AbortController()
+    setGroup(null)
+    setLoading(true)
+
+    async function load() {
+      try {
+        const response = await fetch(buildApiUrl(qrEndpoint(slug)), { signal: controller.signal })
+        if (!response.ok) throw new Error(await responseError(response))
+        const item = (await response.json()) as QrGroup
+        if (!controller.signal.aborted) setGroup(item)
+      } catch {
+        // Unavailable and hidden routes share the same public view.
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
     }
+
+    void load()
+    return () => controller.abort()
   }, [slug])
 
-  const loadAdminGroups = useCallback(async () => {
-    if (!adminMode) return
+  return (
+    <main className="relative flex min-h-svh flex-col items-center justify-center bg-[#111] px-4 py-8 text-zinc-100 sm:px-8">
+      {loading && <p className="text-sm text-zinc-500">二维码读取中…</p>}
+      {group && (
+        <>
+          <h1 className="mb-5 text-center text-lg font-semibold">{group.title}</h1>
+          <img
+            src={assetUrl(group)}
+            alt={group.title}
+            className="h-auto max-h-[96svh] w-full max-w-[min(92vw,560px)] select-none object-contain"
+            decoding="async"
+          />
+          <p aria-label="二维码最近更新时间" className="fixed bottom-3 left-1/2 w-[min(92vw,560px)] -translate-x-1/2 text-center text-xs font-semibold text-red-400">
+            最近一次二维码图片更新时间：{formatUpdatedAt(group)}
+          </p>
+        </>
+      )}
+      {!loading && !group && <p className="text-lg font-semibold">此二维码暂不可用</p>}
+    </main>
+  )
+}
+
+function QrShare({ group }: { group: QrGroup }) {
+  const url = new URL(`${import.meta.env.BASE_URL}qr/${group.slug}`, window.location.origin).href
+  const [png, setPng] = useState('')
+  const [error, setError] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function generate() {
+      try {
+        const { toDataURL } = await import('qrcode')
+        const data = await toDataURL(url, { scale: 16, margin: 4, errorCorrectionLevel: 'M' })
+        if (active) setPng(data)
+      } catch {
+        if (active) setError(true)
+      }
+    }
+    void generate()
+    return () => { active = false }
+  }, [url])
+
+  return (
+    <section className="min-w-0">
+      <h2 className="text-sm font-semibold">分享二维码</h2>
+      <p className="mt-1 text-xs text-zinc-400">扫码打开公开页。更换群码图片后，分享二维码仍可使用。</p>
+      {group.hidden ? (
+        <p className="mt-2 break-all text-xs text-zinc-500">{url}（已隐藏）</p>
+      ) : (
+        <a href={url} target="_blank" rel="noreferrer" className="mt-2 block break-all text-xs text-emerald-300 underline underline-offset-4">{url}</a>
+      )}
+      {png ? (
+        <>
+          <img src={png} alt="公开地址的分享二维码" className="mt-3 h-40 w-40 rounded-lg" />
+          <a href={png} download={`${group.slug}-link-qr.png`} className={`${BUTTON} mt-3 inline-block`}>下载二维码 PNG</a>
+        </>
+      ) : (
+        <p role="status" className="mt-3 text-xs text-zinc-400">{error ? '生成失败，请重新打开此条目' : '正在生成二维码…'}</p>
+      )}
+    </section>
+  )
+}
+
+function GroupImage({ group, adminFetch, version }: { group: QrGroup; adminFetch: AdminFetch; version: number }) {
+  const [preview, setPreview] = useState('')
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!group.hidden) return
+    const controller = new AbortController()
+    let objectUrl = ''
+    async function load() {
+      try {
+        const response = await adminFetch(`${qrEndpoint(group.slug)}/image`, { signal: controller.signal })
+        const blob = await response.blob()
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob)
+          setPreview(objectUrl)
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true)
+      }
+    }
+    void load()
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [adminFetch, group.hidden, group.slug])
+
+  const src = group.hidden ? preview : assetUrl(group, version)
+  return (
+    <section>
+      <h2 className="text-sm font-semibold">群码图片</h2>
+      {src ? (
+        <img src={src} alt={group.title} className="mt-3 max-h-64 max-w-full rounded-lg bg-white object-contain" />
+      ) : (
+        <p role="status" className="mt-3 text-xs text-zinc-400">{failed ? '图片加载失败' : '正在加载图片…'}</p>
+      )}
+    </section>
+  )
+}
+
+function AdminQrPage() {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [groups, setGroups] = useState<QrGroup[]>([])
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadError, setLoadError] = useState('')
+  const [editor, setEditor] = useState<Editor>(EMPTY_EDITOR)
+  const [oldestFirst, setOldestFirst] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ message: string; error?: boolean } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<QrGroup | null>(null)
+  const [version, setVersion] = useState(0)
+  const pathInput = useRef<HTMLInputElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const deleteDialog = useRef<HTMLDialogElement>(null)
+
+  const adminFetch = useCallback<AdminFetch>(async (path, init) => {
+    const login = () => navigate(`/login?next=${encodeURIComponent(pathname)}`, { replace: true })
     const token = tokenManager.get()
     if (!token) {
-      navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true })
-      return
+      login()
+      throw new Error('请先登录')
     }
-    setAdminState({ status: 'loading', message: '正在验证站点管理员账号…' })
-    try {
-      const response = await fetch(buildApiUrl('qr-groups/admin'), {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (response.status === 401) {
-        clearAuthSession()
-        navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true })
-        return
-      }
-      if (!response.ok) throw new Error(await responseError(response))
-      const payload = (await response.json()) as { items: QrGroup[] }
-      setAdminGroups(payload.items)
-      setGroup((current) => payload.items.find((item) => item.key === current?.key) ?? payload.items[0] ?? null)
-      setPageState(payload.items.length
-        ? { status: 'success', message: '' }
-        : { status: 'error', message: '暂无二维码' })
-      setAdminState({ status: 'success', message: '' })
-    } catch (error) {
-      setAdminGroups([])
-      setAdminState({
-        status: 'error',
-        message: error instanceof Error ? error.message : '管理员账号认证失败',
-      })
-    }
-  }, [adminMode, location.pathname, navigate])
-
-  useEffect(() => {
-    if (!adminMode) void loadCurrentGroup()
-  }, [adminMode, loadCurrentGroup])
-
-  useEffect(() => {
-    if (!adminMode) {
-      setAdminGroups([])
-      setAdminState({ status: 'idle', message: '' })
-      return
-    }
-    void loadAdminGroups()
-  }, [adminMode, loadAdminGroups])
-
-  function startCreate() {
-    setEditor(EMPTY_EDITOR)
-    setSaveState({ status: 'idle', message: '' })
-  }
-
-  function startEdit(item: QrGroup) {
-    setGroup(item)
-    setEditor({
-      mode: 'edit',
-      originalSlug: item.slug,
-      path: item.slug,
-      title: item.title,
-      image: null,
+    const response = await fetch(buildApiUrl(path), {
+      ...init,
+      headers: { ...init?.headers, Authorization: `Bearer ${token}` },
     })
-    setSaveState({ status: 'idle', message: '' })
+    if (response.status === 401 && !init?.signal?.aborted) {
+      clearAuthSession()
+      login()
+    }
+    if (!response.ok) {
+      throw new Error(response.status === 403 ? '当前账号没有管理员权限' : await responseError(response))
+    }
+    return response
+  }, [navigate, pathname])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const response = await adminFetch('qr-groups/admin', { signal: controller.signal })
+        const { items } = (await response.json()) as { items: QrGroup[] }
+        if (controller.signal.aborted) return
+        setGroups(items)
+        setLoadState('ready')
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setLoadError(error instanceof Error ? error.message : '列表加载失败')
+        setLoadState('error')
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [adminFetch])
+
+  useEffect(() => {
+    const dialog = deleteDialog.current
+    if (confirmDelete && dialog && !dialog.open) dialog.showModal()
+    if (!confirmDelete && dialog?.open) dialog.close()
+  }, [confirmDelete])
+
+  function select(item?: QrGroup) {
+    setEditor(item ? { originalSlug: item.slug, path: item.slug, title: item.title } : EMPTY_EDITOR)
+    setFeedback(null)
+    if (imageInput.current) imageInput.current.value = ''
+    pathInput.current?.focus()
   }
 
-  function handleImageSelected(event: ChangeEvent<HTMLInputElement>) {
-    setEditor((current) => ({ ...current, image: event.target.files?.[0] ?? null }))
+  async function mutate(action: () => Promise<void>) {
+    setBusy(true)
+    setFeedback(null)
+    try {
+      await action()
+    } catch (error) {
+      setFeedback({ message: error instanceof Error ? error.message : '操作失败', error: true })
+    } finally {
+      setBusy(false)
+    }
   }
 
-  async function handleSave(event: FormEvent<HTMLFormElement>) {
+  function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const normalizedPath = editor.path.trim().replace(/^\/?qr\//, '').replace(/^\//, '')
-    const normalizedTitle = editor.title.trim()
-    if (!normalizedPath || !normalizedTitle) {
-      setSaveState({ status: 'error', message: '请填写路径和标题' })
+    const originalSlug = editor.originalSlug
+    const image = imageInput.current?.files?.[0]
+    const path = editor.path.trim()
+    const title = editor.title.trim()
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(path) || !title) {
+      setFeedback({ message: '请填写有效的公开路径和标题', error: true })
       return
     }
-    if (editor.mode === 'create' && !editor.image) {
-      setSaveState({ status: 'error', message: '新增二维码时必须选择图片' })
+    if (!originalSlug && !image) {
+      setFeedback({ message: '请选择群码图片', error: true })
       return
     }
 
     const formData = new FormData()
-    formData.append('path', `/qr/${normalizedPath}`)
-    formData.append('title', normalizedTitle)
-    if (editor.image) formData.append('image', editor.image)
-    const isEditing = editor.mode === 'edit' && editor.originalSlug !== null
-    const endpoint = isEditing
-      ? `qr-groups/${encodeURIComponent(editor.originalSlug as string)}`
-      : 'qr-groups'
-
-    setSaveState({ status: 'loading', message: isEditing ? '正在保存修改…' : '正在创建二维码…' })
-    try {
-      const token = tokenManager.get()
-      if (!token) {
-        navigate(`/login?next=${encodeURIComponent(location.pathname)}`)
-        return
-      }
-      const response = await fetch(buildApiUrl(endpoint), {
-        method: isEditing ? 'PUT' : 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+    formData.append('path', `/qr/${path}`)
+    formData.append('title', title)
+    if (image) formData.append('image', image)
+    void mutate(async () => {
+      const response = await adminFetch(originalSlug ? qrEndpoint(originalSlug) : 'qr-groups', {
+        method: originalSlug ? 'PUT' : 'POST',
         body: formData,
       })
-      if (response.status === 401) {
-        clearAuthSession()
-        navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true })
-        return
-      }
-      if (!response.ok) throw new Error(await responseError(response))
       const saved = (await response.json()) as QrGroup
-      setImageVersion(Date.now())
-      setSaveState({ status: 'success', message: isEditing ? '修改已保存' : '二维码已创建' })
-      setEditor({
-        mode: 'edit',
-        originalSlug: saved.slug,
-        path: saved.slug,
-        title: saved.title,
-        image: null,
-      })
-      await loadAdminGroups()
-      setGroup(saved)
-    } catch (error) {
-      setSaveState({ status: 'error', message: error instanceof Error ? error.message : '保存失败' })
-    }
+      setGroups((current) => [...current.filter((item) => item.slug !== originalSlug), saved])
+      setEditor({ originalSlug: saved.slug, path: saved.slug, title: saved.title })
+      if (imageInput.current) imageInput.current.value = ''
+      if (image) setVersion((current) => current + 1)
+      setFeedback({ message: originalSlug ? '修改已保存' : '二维码已创建' })
+    })
   }
 
-  const poster = group ? buildAssetUrl(group.key, imageVersion) : ''
-  const isAdminReady = adminMode && adminState.status === 'success'
+  function toggleVisibility(item: QrGroup) {
+    void mutate(async () => {
+      const response = await adminFetch(`${qrEndpoint(item.slug)}/visibility`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hidden: !item.hidden }),
+      })
+      const saved = (await response.json()) as QrGroup
+      setGroups((current) => current.map((group) => group.slug === saved.slug ? saved : group))
+      setFeedback({ message: saved.hidden ? '已隐藏公开页' : '公开页已恢复' })
+    })
+  }
+
+  function remove(item: QrGroup) {
+    setConfirmDelete(null)
+    void mutate(async () => {
+      await adminFetch(qrEndpoint(item.slug), { method: 'DELETE' })
+      setGroups((current) => current.filter((group) => group.slug !== item.slug))
+      if (editor.originalSlug === item.slug) select()
+      setFeedback({ message: '二维码已删除' })
+    })
+  }
+
+  const selected = groups.find((item) => item.slug === editor.originalSlug)
+  const now = Date.now()
+  const sorted = [...groups].sort((a, b) => {
+    const first = updatedAt(a)
+    const second = updatedAt(b)
+    if (!Number.isFinite(first) || !Number.isFinite(second)) {
+      return Number(Number.isFinite(second)) - Number(Number.isFinite(first)) || a.slug.localeCompare(b.slug)
+    }
+    return (oldestFirst ? first - second : second - first) || a.slug.localeCompare(b.slug)
+  })
+  const dueCount = groups.filter((item) => !item.hidden && now - updatedAt(item) >= RENEWAL_INTERVAL).length
 
   return (
-    <main className="min-h-svh bg-[#111] text-zinc-100">
-      <div className={`mx-auto grid min-h-svh w-full ${adminMode ? 'lg:grid-cols-[minmax(0,1fr)_420px]' : ''}`}>
-        <section className="relative flex min-h-[62svh] flex-col items-center justify-center px-4 py-8 sm:px-8 lg:min-h-svh">
-          {pageState.status === 'loading' ? <p className="text-sm text-zinc-500">二维码读取中…</p> : null}
-          {group ? (
-            <>
-              <h1 className="mb-5 text-center text-lg font-semibold text-zinc-100">
-                {group.title}
-              </h1>
-              <img
-                src={poster}
-                alt={group.title}
-                className={`h-auto w-full select-none object-contain ${
-                  adminMode ? 'max-h-[72svh] max-w-[min(82vw,560px)] lg:max-h-[82svh]' : 'max-h-[96svh] max-w-[min(92vw,560px)]'
-                }`}
-                loading="eager"
-                decoding="async"
-              />
-              <p
-                aria-label="二维码最近更新时间"
-                className={`${adminMode ? 'mt-5' : 'fixed bottom-3 left-1/2 -translate-x-1/2'} w-[min(92vw,560px)] text-center text-xs font-semibold text-red-400`}
-              >
-                最近一次二维码图片更新时间：{formatUpdatedAt(group.updated_at ?? null)}
+    <main className="min-h-svh bg-[#111] px-4 py-6 text-zinc-100 sm:px-8 sm:py-9">
+      <div className="mx-auto max-w-7xl">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">二维码管理</h1>
+          <button type="button" onClick={() => navigate('/')} className={BUTTON}>返回首页</button>
+        </header>
+
+        {loadState === 'loading' && <p role="status" className="mt-6 text-sm text-zinc-400">正在读取二维码列表…</p>}
+        {loadState === 'error' && <p role="alert" className="mt-6 text-sm text-red-300">{loadError}</p>}
+        {loadState === 'ready' && (
+          <>
+            {feedback && (
+              <p role={feedback.error ? 'alert' : 'status'} className={`mt-4 text-sm ${feedback.error ? 'text-red-300' : 'text-emerald-300'}`}>
+                {feedback.message}
               </p>
-            </>
-          ) : pageState.status === 'error' ? (
-            <div className="max-w-sm text-center">
-              <p className="text-lg font-semibold">这个二维码路径还不存在</p>
-              <p className="mt-2 text-sm text-zinc-500">{pageState.message}</p>
-            </div>
-          ) : null}
-        </section>
-
-        {adminMode ? (
-          <aside className="border-t border-white/10 bg-[#181818] px-5 py-6 lg:min-h-svh lg:border-l lg:border-t-0 lg:px-7 lg:py-8">
-            <div className="mx-auto max-w-md">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-400">站点管理员 · QR 管理</p>
-              <div className="mt-2 flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-2xl font-semibold tracking-tight">二维码管理</h2>
-                  <p className="mt-1 text-sm leading-6 text-zinc-500">创建独立公开路径，或修改现有二维码。</p>
-                </div>
-                {isAdminReady ? (
-                  <div className="flex shrink-0 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigate('/')}
-                      className="rounded-full border border-white/15 px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5"
-                    >
-                      返回首页
-                    </button>
-                    <button
-                      type="button"
-                      onClick={startCreate}
-                      className="rounded-full bg-emerald-400 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-300"
-                    >
-                      + 新增
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              {adminState.status === 'loading' ? <p className="mt-8 text-sm text-zinc-400">{adminState.message}</p> : null}
-              {adminState.status === 'error' ? (
-                <div role="alert" className="mt-8 rounded-2xl border border-red-400/20 bg-red-400/10 p-4 text-sm text-red-200">
-                  当前账号没有管理员权限，无法管理二维码。
-                </div>
-              ) : null}
-
-              {isAdminReady ? (
-                <>
-                  <div className="mt-7 flex gap-2 overflow-x-auto pb-2" aria-label="已有二维码">
-                    {adminGroups.map((item) => (
-                      <button
-                        key={item.slug}
-                        type="button"
-                        onClick={() => startEdit(item)}
-                        className={`min-w-36 rounded-xl border px-3 py-3 text-left transition ${
-                          editor.mode === 'edit' && editor.originalSlug === item.slug
-                            ? 'border-emerald-400/60 bg-emerald-400/10'
-                            : 'border-white/10 bg-white/[0.03] hover:border-white/20'
-                        }`}
-                      >
-                        <span className="block truncate text-sm font-medium">{item.title}</span>
-                        <span className="mt-1 block truncate text-xs text-zinc-500">{item.path}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <form className="mt-6 space-y-5" onSubmit={handleSave}>
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-semibold">{editor.mode === 'create' ? '新增二维码' : '编辑二维码'}</h3>
-                      {editor.mode === 'edit' ? (
-                        <a
-                          href={`/qr/${editor.path}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-xs text-zinc-400 underline decoration-zinc-700 underline-offset-4 hover:text-zinc-200"
-                        >
-                          打开公开页
-                        </a>
-                      ) : null}
-                    </div>
-
-                    <label className="block">
-                      <span className="mb-2 block text-sm text-zinc-300">公开路径</span>
-                      <span className="flex overflow-hidden rounded-xl border border-white/10 bg-black/25 focus-within:border-emerald-400/60">
-                        <span className="border-r border-white/10 px-3 py-3 text-sm text-zinc-500">/qr/</span>
+            )}
+            <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,0.75fr)]">
+              <section className={`${PANEL} min-w-0 p-4 sm:p-6 lg:col-start-1 lg:row-start-1`}>
+                <form onSubmit={handleSave}>
+                  <fieldset disabled={busy} className="min-w-0 space-y-4 disabled:opacity-60">
+                    <h2 className="text-lg font-semibold">{selected ? '编辑二维码' : '新增二维码'}</h2>
+                    <label className="block space-y-1.5">
+                      <span className="text-sm text-zinc-300">公开路径</span>
+                      <span className="flex items-center gap-2">
+                        <span className="shrink-0 text-sm text-zinc-400">/qr/</span>
                         <input
+                          ref={pathInput}
                           aria-label="二维码公开路径"
                           value={editor.path}
                           onChange={(event) => setEditor((current) => ({ ...current, path: event.target.value }))}
-                          placeholder="community-name"
-                          pattern="[a-z0-9][a-z0-9-]{0,63}"
+                          autoComplete="off"
+                          spellCheck={false}
+                          pattern={'[a-z0-9][a-z0-9\\-]{0,63}'}
                           maxLength={64}
                           required
-                          className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm outline-none placeholder:text-zinc-700"
+                          className={`${FIELD} min-w-0`}
                         />
                       </span>
-                      <span className="mt-1.5 block text-xs text-zinc-600">仅支持小写字母、数字和连字符</span>
+                      <span className="block text-xs text-zinc-400">
+                        {selected && editor.path !== selected.slug
+                          ? '修改路径后，原链接和对应的分享二维码将失效。'
+                          : '使用小写字母、数字或连字符。'}
+                      </span>
                     </label>
-
-                    <label className="block">
-                      <span className="mb-2 block text-sm text-zinc-300">标题</span>
+                    <label className="block space-y-1.5">
+                      <span className="text-sm text-zinc-300">标题</span>
                       <input
                         aria-label="二维码标题"
                         value={editor.title}
                         onChange={(event) => setEditor((current) => ({ ...current, title: event.target.value }))}
-                        placeholder="例如：他山世界交流群"
                         maxLength={120}
                         required
-                        className="w-full rounded-xl border border-white/10 bg-black/25 px-3 py-3 text-sm outline-none placeholder:text-zinc-700 focus:border-emerald-400/60"
+                        className={FIELD}
                       />
                     </label>
-
-                    <label className="block">
-                      <span className="mb-2 block text-sm text-zinc-300">
-                        二维码图片{editor.mode === 'edit' ? '（不选则保留原图）' : ''}
-                      </span>
+                    <label className="block space-y-1.5">
+                      <span className="text-sm text-zinc-300">{selected ? '更换群码图片（可选）' : '群码图片'}</span>
                       <input
+                        ref={imageInput}
                         aria-label="选择二维码图片"
                         type="file"
                         accept="image/*"
-                        required={editor.mode === 'create'}
-                        onChange={handleImageSelected}
-                        className="block w-full cursor-pointer rounded-xl border border-dashed border-white/15 bg-black/20 p-3 text-xs text-zinc-400 file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-zinc-900"
+                        required={!selected}
+                        className={`${FIELD} block cursor-pointer text-zinc-400 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-2 file:py-1 file:text-xs file:text-zinc-100`}
                       />
                     </label>
+                    <button type="submit" className={PRIMARY}>{selected ? '保存修改' : '创建二维码'}</button>
+                  </fieldset>
+                </form>
+                {selected && (
+                  <div className="mt-5 grid gap-5 border-t border-white/10 pt-5 sm:grid-cols-2">
+                    <GroupImage key={`${selected.slug}:${selected.hidden}:${version}`} group={selected} adminFetch={adminFetch} version={version} />
+                    <QrShare key={selected.slug} group={selected} />
+                  </div>
+                )}
+              </section>
 
-                    <button
-                      type="submit"
-                      disabled={saveState.status === 'loading'}
-                      className="w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {saveState.status === 'loading'
-                        ? '保存中…'
-                        : editor.mode === 'create'
-                          ? '创建二维码'
-                          : '保存修改'}
-                    </button>
-                    {saveState.message ? (
-                      <p
-                        role="status"
-                        className={`text-center text-sm ${saveState.status === 'error' ? 'text-red-300' : 'text-emerald-300'}`}
-                      >
-                        {saveState.message}
-                      </p>
-                    ) : null}
-                  </form>
-                </>
-              ) : null}
+              <aside className={`${PANEL} row-start-1 min-w-0 overflow-hidden lg:col-start-2`} aria-label="二维码列表">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-4 sm:px-5">
+                  <div>
+                    <h2 className="text-lg font-semibold">二维码列表 <span className="ml-1 text-sm font-normal text-zinc-400">{groups.length}</span></h2>
+                    <p className="mt-1 text-xs text-zinc-400">满 7 天提醒更新{dueCount > 0 && ` · ${dueCount} 个待更新`}</p>
+                  </div>
+                  <button type="button" disabled={busy} onClick={() => select()} className={PRIMARY}>+ 新增</button>
+                  <label className="flex w-full items-center justify-between gap-2 text-xs text-zinc-400">
+                    图片更新时间
+                    <select value={oldestFirst ? 'asc' : 'desc'} onChange={(event) => setOldestFirst(event.target.value === 'asc')} className="rounded-md border border-white/15 bg-[#181818] px-2 py-1.5 text-zinc-200">
+                      <option value="asc">最早在前</option>
+                      <option value="desc">最新在前</option>
+                    </select>
+                  </label>
+                </div>
+                {sorted.length === 0 && <p className="p-5 text-sm text-zinc-400">还没有二维码</p>}
+                <ul className="max-h-[55svh] divide-y divide-white/10 overflow-y-auto lg:max-h-[70svh]">
+                  {sorted.map((item) => {
+                    const overdue = !item.hidden && now - updatedAt(item) >= RENEWAL_INTERVAL
+                    return (
+                      <li key={item.slug} className={`px-4 py-3 sm:px-5 ${item.slug === selected?.slug ? 'bg-emerald-400/10' : ''}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="min-w-0 break-words text-sm font-medium">{item.title}</h3>
+                          {item.hidden && <span className="shrink-0 text-xs text-zinc-400">已隐藏</span>}
+                          {overdue && <span className="shrink-0 text-xs font-medium text-amber-300">待更新</span>}
+                        </div>
+                        <p className="mt-1 break-all text-xs text-zinc-400">{item.path}</p>
+                        <p className="mt-1 text-xs text-zinc-400">换图时间 {formatUpdatedAt(item)}</p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button type="button" aria-label={`编辑 ${item.title}`} disabled={busy} className={BUTTON} onClick={() => select(item)}>编辑</button>
+                          <button type="button" aria-label={`${item.hidden ? '恢复公开' : '隐藏'} ${item.title}`} disabled={busy} className={BUTTON} onClick={() => toggleVisibility(item)}>
+                            {item.hidden ? '恢复公开' : '隐藏'}
+                          </button>
+                          <button type="button" aria-label={`删除 ${item.title}`} disabled={busy} className={`${BUTTON} text-red-300`} onClick={() => setConfirmDelete(item)}>删除</button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </aside>
             </div>
-          </aside>
-        ) : null}
+          </>
+        )}
+        <dialog ref={deleteDialog} onClose={() => setConfirmDelete(null)} className="fixed inset-0 m-auto w-[min(90vw,26rem)] rounded-2xl border border-white/15 bg-[#202020] p-5 text-zinc-100 backdrop:bg-black/65" aria-labelledby="delete-qr-title">
+          {confirmDelete && (
+            <>
+              <h2 id="delete-qr-title" className="text-lg font-semibold">删除二维码？</h2>
+              <p className="mt-2 break-words text-sm text-zinc-300">删除「{confirmDelete.title}」后，公开页和图片将无法访问，此操作无法撤销。</p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" autoFocus className={BUTTON} onClick={() => setConfirmDelete(null)}>取消</button>
+                <button type="button" className="rounded-lg bg-red-400 px-3 py-2 text-sm font-semibold text-zinc-950 hover:bg-red-300" onClick={() => remove(confirmDelete)}>确认删除</button>
+              </div>
+            </>
+          )}
+        </dialog>
       </div>
     </main>
   )
+}
+
+export default function WechatGroupQrPage({ adminMode = false }: { adminMode?: boolean }) {
+  return adminMode ? <AdminQrPage /> : <PublicQrPage />
 }

@@ -8,16 +8,20 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageOps
+from pydantic import BaseModel
 
 from app.api.auth import get_current_user
 from app.storage.database.site_assets_store import (
     WEBP_MIME_TYPE,
     WECHAT_GROUP_QR_KEY,
     create_site_qr_group,
+    delete_site_qr_group,
     get_site_image_asset,
     get_site_image_asset_metadata,
+    get_site_qr_admin_image,
     get_site_qr_group,
     list_site_qr_groups,
+    set_site_qr_group_hidden,
     upsert_site_image_asset,
     update_site_qr_group,
 )
@@ -28,6 +32,10 @@ _SITE_ASSET_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _QR_GROUP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 _MAX_QR_TITLE_LENGTH = 120
+
+
+class QrVisibility(BaseModel):
+    hidden: bool
 
 
 def _require_site_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -62,6 +70,13 @@ def _validate_qr_group_title(title: str) -> str:
     return normalized
 
 
+def _validate_new_qr_group_path(path: str) -> str:
+    slug = _validate_qr_group_path(path)
+    if slug == "admin":
+        raise HTTPException(status_code=400, detail="该路径已保留，请换一个")
+    return slug
+
+
 def _legacy_urls_for_key(key: str) -> list[str]:
     if key == WECHAT_GROUP_QR_KEY:
         return ["/api/v1/site/wechat-group-qr.webp"]
@@ -77,17 +92,17 @@ def _serve_site_image_asset(key: str, *, include_body: bool) -> Response:
     asset = get_site_image_asset(normalized)
     if asset is None:
         raise HTTPException(status_code=404, detail="Site asset not found")
-    payload, mime_type = asset
+    payload, mime_type, is_qr = asset
     return Response(
         content=payload if include_body else b"",
         media_type=mime_type,
-        headers={"Cache-Control": "public, max-age=60"},
+        headers={"Cache-Control": "no-store" if is_qr else "public, max-age=60"},
     )
 
 
-def _site_asset_metadata_response(key: str) -> dict[str, object]:
+def _site_asset_metadata_response(key: str, *, include_hidden: bool = False) -> dict[str, object]:
     normalized = _validate_site_asset_key(key)
-    metadata = get_site_image_asset_metadata(normalized)
+    metadata = get_site_image_asset_metadata(normalized, include_hidden=include_hidden)
     if metadata is None:
         raise HTTPException(status_code=404, detail="Site asset not found")
     return {
@@ -97,7 +112,7 @@ def _site_asset_metadata_response(key: str) -> dict[str, object]:
     }
 
 
-def _qr_group_response(group: dict[str, str | None]) -> dict[str, object]:
+def _qr_group_response(group: dict[str, str | bool | None]) -> dict[str, object]:
     slug = str(group["slug"])
     asset_key = str(group["asset_key"])
     return {
@@ -109,6 +124,7 @@ def _qr_group_response(group: dict[str, str | None]) -> dict[str, object]:
         "created_at": group["created_at"],
         "updated_at": group["asset_updated_at"] or group["updated_at"],
         "config_updated_at": group["updated_at"],
+        "hidden": group["hidden"],
     }
 
 
@@ -167,14 +183,16 @@ async def upload_site_asset_by_key(
     normalized = _validate_site_asset_key(key)
     payload = await image.read()
     image_webp, width, height = _convert_upload_to_webp(payload)
-    upsert_site_image_asset(
+    saved = upsert_site_image_asset(
         key=normalized,
         image_webp=image_webp,
         mime_type=WEBP_MIME_TYPE,
         expires_at=expires_at,
         source_filename=image.filename,
     )
-    metadata = _site_asset_metadata_response(normalized)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Site asset not found")
+    metadata = _site_asset_metadata_response(normalized, include_hidden=True)
     return {
         "ok": True,
         **metadata,
@@ -191,7 +209,7 @@ def get_site_qr_groups():
 
 @router.get("/qr-groups/admin")
 def get_site_qr_groups_for_admin(_: dict = Depends(_require_site_admin)):
-    return {"items": [_qr_group_response(group) for group in list_site_qr_groups()]}
+    return {"items": [_qr_group_response(group) for group in list_site_qr_groups(include_hidden=True)]}
 
 
 @router.get("/qr-groups/{slug}")
@@ -203,6 +221,30 @@ def get_site_qr_group_by_slug(slug: str):
     return _qr_group_response(group)
 
 
+@router.get("/qr-groups/{slug}/image")
+def get_admin_qr_group_image(slug: str, _: dict = Depends(_require_site_admin)):
+    asset = get_site_qr_admin_image(_validate_qr_group_path(slug))
+    if asset is None:
+        raise HTTPException(status_code=404, detail="QR group not found")
+    payload, mime_type = asset
+    return Response(payload, media_type=mime_type, headers={"Cache-Control": "no-store"})
+
+
+@router.patch("/qr-groups/{slug}/visibility")
+def update_qr_group_visibility(slug: str, visibility: QrVisibility, _: dict = Depends(_require_site_admin)):
+    group = set_site_qr_group_hidden(_validate_qr_group_path(slug), hidden=visibility.hidden)
+    if group is None:
+        raise HTTPException(status_code=404, detail="QR group not found")
+    return _qr_group_response(group)
+
+
+@router.delete("/qr-groups/{slug}", status_code=204)
+def delete_qr_group_entry(slug: str, _: dict = Depends(_require_site_admin)):
+    if not delete_site_qr_group(_validate_qr_group_path(slug)):
+        raise HTTPException(status_code=404, detail="QR group not found")
+    return Response(status_code=204)
+
+
 @router.post("/qr-groups")
 async def create_site_qr_group_entry(
     path: str = Form(default=""),
@@ -211,21 +253,18 @@ async def create_site_qr_group_entry(
     expires_at: str | None = Form(default=None),
     _: dict = Depends(_require_site_admin),
 ):
-    slug = _validate_qr_group_path(path)
+    slug = _validate_new_qr_group_path(path)
     normalized_title = _validate_qr_group_title(title)
     image_webp, width, height = _convert_upload_to_webp(await image.read())
-    created = create_site_qr_group(
+    group = create_site_qr_group(
         slug=slug,
         title=normalized_title,
         image_webp=image_webp,
         source_filename=image.filename,
         expires_at=expires_at,
     )
-    if not created:
-        raise HTTPException(status_code=409, detail="QR path already exists")
-    group = get_site_qr_group(slug)
     if group is None:
-        raise HTTPException(status_code=500, detail="Created QR group could not be loaded")
+        raise HTTPException(status_code=409, detail="该路径已被占用，请换一个")
     return {
         "ok": True,
         **_qr_group_response(group),
@@ -245,14 +284,14 @@ async def update_site_qr_group_entry(
     _: dict = Depends(_require_site_admin),
 ):
     current_slug = _validate_qr_group_path(slug)
-    new_slug = _validate_qr_group_path(path)
+    new_slug = _validate_new_qr_group_path(path)
     normalized_title = _validate_qr_group_title(title)
     image_webp: bytes | None = None
     width: int | None = None
     height: int | None = None
     if image is not None:
         image_webp, width, height = _convert_upload_to_webp(await image.read())
-    result = update_site_qr_group(
+    result, group = update_site_qr_group(
         slug=current_slug,
         new_slug=new_slug,
         title=normalized_title,
@@ -260,13 +299,10 @@ async def update_site_qr_group_entry(
         source_filename=image.filename if image else None,
         expires_at=expires_at,
     )
-    if result == "not_found":
-        raise HTTPException(status_code=404, detail="QR group not found")
     if result == "conflict":
-        raise HTTPException(status_code=409, detail="QR path already exists")
-    group = get_site_qr_group(new_slug)
+        raise HTTPException(status_code=409, detail="该路径已被占用，请换一个")
     if group is None:
-        raise HTTPException(status_code=500, detail="Updated QR group could not be loaded")
+        raise HTTPException(status_code=404, detail="QR group not found")
     return {
         "ok": True,
         **_qr_group_response(group),

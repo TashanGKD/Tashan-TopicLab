@@ -19,7 +19,6 @@ def client(tmp_path, monkeypatch):
     import main as main_module
 
     postgres_client.reset_db_state()
-    site_assets_store.clear_site_assets_cache()
     importlib.reload(postgres_client)
     site_assets_store = importlib.reload(site_assets_store)
     main_module = importlib.reload(main_module)
@@ -28,7 +27,6 @@ def client(tmp_path, monkeypatch):
         yield test_client, site_assets_store
 
     postgres_client.reset_db_state()
-    site_assets_store.clear_site_assets_cache()
 
 
 def admin_headers(test_client):
@@ -50,7 +48,7 @@ def test_wechat_group_qr_serves_seeded_webp(client):
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("image/webp")
-    assert response.headers["cache-control"] == "public, max-age=60"
+    assert response.headers["cache-control"] == "no-store"
     assert response.content[:4] == b"RIFF"
     assert response.content[8:12] == b"WEBP"
 
@@ -62,7 +60,7 @@ def test_wechat_group_qr_supports_head_check(client):
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("image/webp")
-    assert response.headers["cache-control"] == "public, max-age=60"
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_wechat_group_qr_uses_database_update_without_code_change(client):
@@ -99,7 +97,7 @@ def test_site_asset_can_be_served_by_key(client):
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("image/webp")
-    assert response.headers["cache-control"] == "public, max-age=60"
+    assert response.headers["cache-control"] == "no-store"
     assert response.content == updated
 
 
@@ -298,3 +296,74 @@ def test_create_qr_group_validates_path_and_title(client, path, title):
     )
 
     assert response.status_code == 400, response.text
+
+
+def test_qr_visibility_keeps_image_age_and_protects_all_public_asset_urls(client):
+    test_client, _ = client
+    endpoint = "/api/v1/site/qr-groups/world-wechat-group"
+    assets = [
+        "/api/v1/site/wechat-group-qr.webp",
+        "/api/v1/site/assets/wechat-group-qr.webp",
+        "/api/v1/site/assets/wechat-group-qr",
+    ]
+    headers = admin_headers(test_client)
+    original = test_client.get(endpoint).json()
+    assert all(test_client.get(url).status_code == 200 for url in assets)
+
+    assert test_client.patch(f"{endpoint}/visibility", json={"hidden": True}).status_code == 401
+    forbidden = test_client.patch(f"{endpoint}/visibility", headers=user_headers(), json={"hidden": True})
+    assert forbidden.status_code == 403
+    hidden = test_client.patch(f"{endpoint}/visibility", headers=headers, json={"hidden": True})
+    assert hidden.status_code == 200
+    assert hidden.json()["hidden"] is True
+    assert hidden.json()["updated_at"] == original["updated_at"]
+    assert test_client.get(endpoint).status_code == 404
+    assert all(test_client.get(url).status_code == 404 for url in assets)
+    assert test_client.head(assets[0]).status_code == 404
+    assert test_client.get(f"{endpoint}/image", headers=user_headers()).status_code == 403
+    assert test_client.get(f"{endpoint}/image", headers=headers).content.startswith(b"RIFF")
+
+    public = test_client.get("/api/v1/site/qr-groups").json()["items"]
+    admin = test_client.get("/api/v1/site/qr-groups/admin", headers=headers).json()["items"]
+    assert not any(group["slug"] == original["slug"] for group in public)
+    assert any(group["slug"] == original["slug"] and group["hidden"] for group in admin)
+
+    edited = test_client.put(endpoint, headers=headers, data={"path": original["path"], "title": "群名称更新"})
+    assert edited.status_code == 200
+    assert edited.json()["hidden"] is True
+    assert edited.json()["updated_at"] == original["updated_at"]
+
+    restored = test_client.patch(f"{endpoint}/visibility", headers=headers, json={"hidden": False})
+    assert restored.status_code == 200
+    assert restored.json()["hidden"] is False
+    assert test_client.get(endpoint).json()["title"] == "群名称更新"
+    assert test_client.get(assets[0]).status_code == 200
+
+
+def test_deleted_seed_qr_is_not_recreated_and_old_path_stays_reserved(client):
+    test_client, store = client
+    endpoint = "/api/v1/site/qr-groups/world-wechat-group"
+    headers = admin_headers(test_client)
+
+    assert test_client.delete(endpoint).status_code == 401
+    assert test_client.delete(endpoint, headers=user_headers()).status_code == 403
+    assert test_client.delete(endpoint, headers=headers).status_code == 204
+    store.ensure_site_assets_schema_and_seed()
+
+    assert test_client.get(endpoint).status_code == 404
+    assert test_client.get(f"{endpoint}/image", headers=headers).status_code == 404
+    assert test_client.get("/api/v1/site/wechat-group-qr.webp").status_code == 404
+    admin = test_client.get("/api/v1/site/qr-groups/admin", headers=headers).json()["items"]
+    assert "world-wechat-group" not in {group["slug"] for group in admin}
+    with store.get_db_session() as session:
+        assert session.execute(store.text("SELECT 1 FROM site_assets WHERE key = 'wechat-group-qr'")).first() is None
+
+    source = BytesIO()
+    Image.new("RGB", (8, 8)).save(source, format="PNG")
+    duplicate = test_client.post(
+        "/api/v1/site/qr-groups",
+        headers=headers,
+        data={"path": "world-wechat-group", "title": "另一个群"},
+        files={"image": ("replacement.png", source.getvalue(), "image/png")},
+    )
+    assert duplicate.status_code == 409
