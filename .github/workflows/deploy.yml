@@ -341,6 +341,11 @@ jobs:
               fi
               sleep 2
             done
+            if ! docker compose exec -T topiclab-backend lark-cli --version; then
+              echo "::error::Feishu CLI is unavailable in the TopicLab backend container."
+              exit 1
+            fi
+            docker compose exec -T topiclab-backend python -m app.services.feishu_cli
             docker image prune -f
 
             # Read frontend port from .env (default 3000); trim whitespace/CRLF to avoid nginx config issues

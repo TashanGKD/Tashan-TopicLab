@@ -14,6 +14,7 @@ ARG PIP_INDEX_URL
 ARG PIP_TRUSTED_HOST
 ARG PIP_TIMEOUT
 ARG PIP_RETRIES
+ARG LARK_CLI_VERSION=""
 
 RUN useradd -m -u 1000 appuser
 
@@ -40,7 +41,7 @@ RUN for source_file in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sour
       'Acquire::https::Timeout "30";' \
       > /etc/apt/apt.conf.d/80-topiclab-mirror && \
     apt-get update && \
-    apt-get install -y --no-install-recommends git ca-certificates && \
+    apt-get install -y --no-install-recommends git ca-certificates ${LARK_CLI_VERSION:+curl} && \
     rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/80-topiclab-mirror
 
 WORKDIR /app
@@ -68,6 +69,13 @@ RUN for i in 1 2 3; do \
       sleep 20; \
     done; \
     exit 1
+
+# Only the TopicLab API image needs Feishu task access.
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN if [ -n "$LARK_CLI_VERSION" ]; then \
+      npm install --global --no-audit --no-fund --registry "$NPM_REGISTRY" "@larksuite/cli@$LARK_CLI_VERSION" && \
+      lark-cli --version; \
+    fi
 
 COPY . .
 RUN python scripts/build_science_mcp_catalog_db.py && \
