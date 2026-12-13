@@ -22,12 +22,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           DEPLOY_ENV: ${{ secrets.DEPLOY_ENV }}
-          SUBMODULE_TOKEN: ${{ secrets.SUBMODULE_TOKEN }}
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: GITHUB_TOKEN,REPO,DEPLOY_ENV,SUBMODULE_TOKEN
+          envs: GITHUB_TOKEN,REPO,DEPLOY_ENV,RESONNET_DEPLOY_KEY_B64,RESEARCH_DREAM_DEPLOY_KEY_B64
           timeout: 30s
           command_timeout: 120m
           script: |
@@ -50,14 +51,6 @@ jobs:
               exit 1
             fi
             git remote set-url origin "$REPO_URL"
-            SUBMODULE_AUTH="${SUBMODULE_TOKEN:-$GITHUB_TOKEN}"
-            set_submodule_url() {
-              local name="$1"
-              local repo="$2"
-              local url="https://x-access-token:${SUBMODULE_AUTH}@github.com/${repo}.git"
-              git config "submodule.${name}.url" "$url"
-              [ -d ".git/modules/${name}" ] && git config -f ".git/modules/${name}/config" remote.origin.url "$url"
-            }
             for i in 1 2 3; do git fetch origin && break || { [ $i -eq 3 ] && echo "git fetch failed after 3 retries" && exit 1; sleep 5; }; done
             git reset --hard origin/main
 
@@ -87,16 +80,9 @@ jobs:
             fi
 
             git submodule sync --recursive
-            # Configure submodule URLs after sync; otherwise cached SSH URLs or .gitmodules defaults can win.
-            set_submodule_url backend TashanGKD/Resonnet
-            set_submodule_url topiclab-cli TashanGKD/TopicLab-CLI
-            set_submodule_url ClawArcade TashanGKD/ClawArcade
-            git submodule update --init backend
-            git config -f .git/modules/backend/config submodule.libs/assignable_skills/_submodules/ai-research.url "https://x-access-token:${SUBMODULE_AUTH}@github.com/Orchestra-Research/AI-Research-SKILLs.git"
-            git config -f .git/modules/backend/config submodule.libs/assignable_skills/_submodules/anthropics.url "https://x-access-token:${SUBMODULE_AUTH}@github.com/anthropics/skills.git"
-            git config -f .git/modules/backend/config submodule.libs/assignable_skills/_submodules/claude-scientific.url "https://x-access-token:${SUBMODULE_AUTH}@github.com/K-Dense-AI/claude-scientific-skills.git"
-            git config -f .git/modules/backend/config --get submodule.libs/assignable_skills/_submodules/claude-scientific.url | sed -E 's#x-access-token:[^@]+@#x-access-token:***@#'
-            git submodule update --init --recursive backend topiclab-cli ClawArcade
+            bash scripts/checkout_resonnet.sh skills
+            unset RESONNET_DEPLOY_KEY_B64 RESEARCH_DREAM_DEPLOY_KEY_B64
+            git submodule update --init --recursive -- topiclab-cli ClawArcade
 
             CRITIC_RESEARCH_DIR="$REPO_DIR/.runtime/tashan-research-skills"
             CRITIC_RESEARCH_URL="https://github.com/TashanGKD/tashan-research-skills.git"
@@ -405,7 +391,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          persist-credentials: false
+      - run: git submodule update --init -- topiclab-cli
 
       - name: Setup Node
         uses: actions/setup-node@v4

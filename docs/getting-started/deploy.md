@@ -19,10 +19,17 @@ The full deployment workflow (`.github/workflows/deploy.yml`) connects over SSH,
 | `DEPLOY_USER` | SSH username |
 | `SSH_PRIVATE_KEY` | SSH private key for authentication |
 | `DEPLOY_ENV` | **Full `.env` content** (see below) |
-| `SUBMODULE_TOKEN` | GitHub token used for nested private submodules (fallback: `GITHUB_TOKEN`) |
+| `RESONNET_DEPLOY_KEY_B64` | Base64-encoded, read-only SSH deploy key for Resonnet |
+| `RESEARCH_DREAM_DEPLOY_KEY_B64` | Separate base64-encoded, read-only SSH deploy key for Research-Dream |
 | `DEPLOY_PATH` | (Optional) Base path on server, default `/var/www/github-actions/repos` |
 
-`SUBMODULE_TOKEN` should have read access to all nested skill repositories used by `backend/libs/assignable_skills/_submodules/`, including `K-Dense-AI/claude-scientific-skills`.
+### Private submodules
+
+Install a separate read-only public key in each private repository. Store each matching private key as a single-line base64 value in the TopicLab Actions secrets above. Base64 is only a transport encoding. Keep these values out of `DEPLOY_ENV`, application images and logs.
+
+CI and the deployment host use `bash scripts/checkout_resonnet.sh backend` for the executor alone or `bash scripts/checkout_resonnet.sh skills` for the full skill set. Both require SSH access to GitHub. The script verifies the pinned commits and deletes temporary key files on exit. WorldWeave checks and CLI smoke tests fetch only their own public modules.
+
+Fork pull requests cannot use the private keys. Run private checks only on trusted code. To verify a key rotation without deploying, run the CI workflow manually and check the two commit IDs in the checkout logs.
 
 ### Configuring `DEPLOY_ENV`
 

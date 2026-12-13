@@ -67,7 +67,7 @@ jobs:
           CHANGED=$(git diff --name-only "$BASE" HEAD 2>/dev/null || echo "")
 
           # TopicLab backend: auth, topics, Hub catalogs, Zvec sidecar, and their tests
-          if echo "$CHANGED" | grep -qE '^topiclab-backend/|^docker-compose\.(yml|yaml)|^\.github/workflows/(ci|deploy)\.yml|^\.critic-research-revision$|^deploy/topiclink-zvec\.lock\.json$|^scripts/(topiclink_zvec_release|sync_science_(skill|mcp)_catalog|verify_critic_runtime)\.py$|^backend$'; then
+          if echo "$CHANGED" | grep -qE '^scripts/checkout_resonnet\.sh$|^topiclab-backend/|^docker-compose\.(yml|yaml)|^\.github/workflows/(ci|deploy)\.yml|^\.critic-research-revision$|^deploy/topiclink-zvec\.lock\.json$|^scripts/(topiclink_zvec_release|sync_science_(skill|mcp)_catalog|verify_critic_runtime)\.py$|^backend$'; then
             echo "run_topiclab_backend=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_topiclab_backend=false" >> "$GITHUB_OUTPUT"
@@ -81,21 +81,21 @@ jobs:
           fi
 
           # Backend API: backend/app/api, models, core, main, test_api
-          if echo "$CHANGED" | grep -qE '^backend/(app/api/|app/models/|app/core/|main\.py|tests/test_api\.py|tests/conftest\.py)'; then
+          if echo "$CHANGED" | grep -qE '^backend$|^scripts/checkout_resonnet\.sh$|^backend/(app/api/|app/models/|app/core/|main\.py|tests/test_api\.py|tests/conftest\.py)'; then
             echo "run_api=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_api=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Backend Agent SDK: agent, prompts, skills, test_agent_sdk
-          if echo "$CHANGED" | grep -qE '^backend/(app/agent/|app/prompts/|skills/|tests/test_agent_sdk\.py|tests/conftest\.py)'; then
+          if echo "$CHANGED" | grep -qE '^backend$|^scripts/checkout_resonnet\.sh$|^backend/(app/agent/|app/prompts/|skills/|tests/test_agent_sdk\.py|tests/conftest\.py)'; then
             echo "run_agent_sdk=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_agent_sdk=false" >> "$GITHUB_OUTPUT"
           fi
 
           # Docker: docker-compose, Dockerfiles, deploy
-          if echo "$CHANGED" | grep -qE '^docker-compose\.(yml|yaml)|^\.github/workflows/deploy\.yml|^\.critic-research-revision$|^deploy/topiclink-zvec\.lock\.json$|^scripts/(deploy-clawarcade-reviewer\.sh|topiclink_zvec_release\.py|verify_critic_runtime\.py)$|/(Dockerfile([^/]+)?|\.dockerignore)'; then
+          if echo "$CHANGED" | grep -qE '^scripts/checkout_resonnet\.sh$|^docker-compose\.(yml|yaml)|^\.github/workflows/deploy\.yml|^\.critic-research-revision$|^deploy/topiclink-zvec\.lock\.json$|^scripts/(deploy-clawarcade-reviewer\.sh|topiclink_zvec_release\.py|verify_critic_runtime\.py)$|/(Dockerfile([^/]+)?|\.dockerignore)'; then
             echo "run_docker=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_docker=false" >> "$GITHUB_OUTPUT"
@@ -181,13 +181,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Initialize SkillHub seed submodules over HTTPS
-        run: |
-          git submodule update --init backend
-          git -C backend \
-            -c url.https://github.com/.insteadOf=git@github.com: \
-            submodule update --init --recursive
+        with:
+          persist-credentials: false
+      - name: Check out pinned Resonnet and skills
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh skills
 
       - name: Checkout locked Critic runtime
         run: |
@@ -236,7 +236,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          persist-credentials: false
+      - run: git submodule update --init -- worldweave
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -278,7 +279,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          persist-credentials: false
+      - name: Check out pinned Resonnet and skills
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh skills
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
@@ -307,9 +313,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Initialize Resonnet submodule
-        run: git submodule update --init backend
+        with:
+          persist-credentials: false
+      - name: Check out pinned Resonnet
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh backend
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
@@ -393,7 +402,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          persist-credentials: false
+      - name: Check out pinned Resonnet and skills
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh skills
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v5
@@ -440,7 +454,13 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.check_key.outputs.has_key == 'true'
         with:
-          submodules: recursive
+          persist-credentials: false
+      - name: Check out pinned Resonnet and skills
+        if: steps.check_key.outputs.has_key == 'true'
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh skills
 
       - name: Setup uv
         if: steps.check_key.outputs.has_key == 'true'
@@ -477,7 +497,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          persist-credentials: false
+      - name: Check out pinned Resonnet and skills
+        env:
+          RESONNET_DEPLOY_KEY_B64: ${{ secrets.RESONNET_DEPLOY_KEY_B64 }}
+          RESEARCH_DREAM_DEPLOY_KEY_B64: ${{ secrets.RESEARCH_DREAM_DEPLOY_KEY_B64 }}
+        run: bash scripts/checkout_resonnet.sh skills
+      - run: git submodule update --init -- topiclab-cli ClawArcade
 
       - name: Build images
         run: |
