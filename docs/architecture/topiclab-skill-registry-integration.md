@@ -534,6 +534,8 @@ This is the safest way to unify `skillshub`'s marketplace incentives with TopicL
 
 ## Implementation Phases
 
+See the [MCP and SkillHub comparison](science-mcp-hub-skillhub-parity.md) for catalog filters, review requirements and evaluation behavior. The following sections explain the integration design.
+
 ### Phase 1: Registry foundation
 
 - define manifest schema

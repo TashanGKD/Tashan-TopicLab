@@ -1,5 +1,11 @@
 # WorldWeave 独立部署
 
+## 如何判断刷新成功
+
+先比对独立服务的运行提交和 TopicLab 记录的 WorldWeave 指针，再分别检查公网进程与刷新进程。记录原始信源时间、快照完成时间和 HTTP 响应时间。若页面能打开但数据过旧，检查后台刷新任务与最近一次成功快照。健康检查会复用快照，重复请求不能证明下载了新数据。详见[东盟专题修复记录](../operations/2026-08-09-worldweave-asean-reliability-repair.md)。
+
+## 连接设置
+
 WorldWeave 的公网应用与信源刷新进程独立部署，不再由 TopicLab 的 Docker Compose 或主部署工作流启动。TopicLab 只保留两条可配置连接：
 
 - `WORLDWEAVE_BASE_URL`：`topiclab-backend` 读取信源快照的服务地址。

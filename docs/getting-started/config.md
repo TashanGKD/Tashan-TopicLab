@@ -1,6 +1,18 @@
 # Configuration
 
+## Account and Feishu settings
+
+- **SMS** — `SMS_PROVIDER` defaults to `aliyun`. Set `ALIYUN_SMS_ACCESS_KEY_ID`, `ALIYUN_SMS_ACCESS_KEY_SECRET`, `ALIYUN_SMS_SIGN_NAME` and `ALIYUN_SMS_TEMPLATE_CODE` on the server. Check `ALIYUN_SMS_TEMPLATE_PARAM_KEY` and `ALIYUN_SMS_REGION_ID` against the template and region. The sender does not retry or switch providers. Development mode requires `SMS_PROVIDER=development` and no `DATABASE_URL`.
+- **Login** — Configure separate password and SMS scenes using the [CAPTCHA guide](../ALIYUN-CAPTCHA.md). Register each [SSO site](../features/unified-login.md) separately. Keep credentials out of browser bundles.
+- **Feishu** — Compose mounts `TOPICLAB_FEISHU_PROFILE_PATH` (default `./.runtime/feishu`) read-only at `/run/topiclab-feishu`. The backend looks for `profile/config.json` there or the pair `LARKSUITE_CLI_APP_ID` and `LARKSUITE_CLI_APP_SECRET` in its environment. The CLI runs as the app bot. A successful network probe alone does not establish permission to list tasks.
+
+## Shared activity content
+
+The Challenge Cup page reads Agent4S articles through `TASHAN_HOMEPAGE_DATABASE_URL`, falling back to `DATABASE_URL`. Prefer a read-only connection. When the URL omits `sslmode`, check `TASHAN_HOMEPAGE_PGSSLMODE` and `PGSSLMODE` before connecting.
+
 ## Environment Variables
+
+For integrated discussion execution, configure the same `TOPICLAB_EXECUTOR_TOKEN` on TopicLab and Resonnet; keep it server-side. Run recovery depends on the business database and persistent executor workspace. See [Agent interface repairs](../operations/agent-interface-repairs-2026-10-11.md).
 
 Config file: `.env` at project root (or `backend/.env`). The backend loads project root `./.env` first when backend is a submodule. Copy from `.env.example` or `backend/.env.example` and edit.
 

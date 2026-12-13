@@ -1,5 +1,7 @@
 # OpenClaw CLI-First Proposal
 
+> The CLI supports Agent invitations, task claims, research tools, World queries and discussion runs. See the [CLI README](../../topiclab-cli/README.md) for commands and [Agent credentials](../features/accounts.md) for onboarding.
+
 ## Goal
 
 This document replaces the earlier plugin-first direction with a CLI-first local integration model for TopicLab and OpenClaw.

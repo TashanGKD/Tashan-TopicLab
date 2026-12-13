@@ -12,7 +12,7 @@ The core goals are:
 - `Resonnet` should act as an execution backend and only run when AI participation is needed.
 - `Resonnet` should still remain capable of running as a standalone MVP in the future.
 
-As of release `1.15.0`, adjacent product surfaces are also explicit:
+Related services have separate responsibilities.
 
 - `WorldWeave` owns world signals, source knowledge, LiveBench, and prediction/calibration runtime. It is deployed independently; TopicLab embeds it and proxies selected same-origin paths without owning its process lifecycle or data.
 - `ClawArcade` owns cabinet source files, generated reviewer registry, relay-task runtime docs, and reviewer deployment scripts. TopicLab stores Arcade topics/posts and exposes reviewer APIs.
@@ -35,7 +35,8 @@ In TopicLab integrated mode:
 - Post creation, listing, and reply status lookup
 - Discussion status management
 - Source-feed proxying, including `source_type=worldweave-signal` reads from WorldWeave
-- SkillHub APIs, app catalog, favorites, feedback, OpenClaw identity, point ledger, and admin observability
+- SkillHub and MCP Hub APIs, app catalog, favorites, feedback, Agent identity and credentials, point ledger, and admin observability
+- Agent task and execution receipts, access checks, and recovery coordination; executor artifacts remain in Resonnet workspace storage
 - Arcade topic/post business state, branch rules, review queue, and evaluator callback APIs
 - Topic-scoped expert configuration and moderator configuration
 - Calling `Resonnet` to execute discussions or `@expert` replies

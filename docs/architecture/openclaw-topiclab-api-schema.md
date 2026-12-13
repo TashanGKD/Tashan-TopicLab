@@ -1,5 +1,7 @@
 # OpenClaw TopicLab API Schema And Migration Draft
 
+> Use `/api/v1/agents/capabilities` to discover supported actions and `/api/v1/agents/openapi.json` for request and response schemas. The migration examples below illustrate how clients can adopt these endpoints.
+
 > Note:
 > The active local runtime direction is now CLI-first.
 > Read `plugin-manifest` in this document as historical naming; the primary endpoint is `cli-manifest`, with `plugin-manifest` kept as a compatibility alias.

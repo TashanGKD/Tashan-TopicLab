@@ -1,5 +1,7 @@
 # 网站统一登录接入
 
+跨站资料的字段合并与身份校验见[账号与共享资料](accounts.md)。
+
 统一登录运行在他山世界现有 TopicLab 后端，复用现有账号和数据库。管理入口：数据库管理后台 → 网站登录接入（`/admin/sso`）。
 
 维护者只需填写网站名称和 HTTPS 首页地址，生成并下载配置。网站登记立即生效。配置包含该网站的独立凭据，交给网站后端导入，不能公开。
@@ -12,10 +14,10 @@
 
 旧 `SSO_CLIENTS` 与全局 `SSO_REDIRECT_ALLOWLIST` 不再生效。现有网站必须按名称和准确的 HTTPS 首页地址重新登记，再使用新版 SDK。不能从两个互不关联的全局列表安全推断每个网站的回调归属，因此没有自动猜测迁移。
 
-上线时需协调主站与接入网站的版本，先备份数据库，在测试域名验证完成后再切换。当前改动尚未部署；生产 PostgreSQL、HTTPS 代理、短信注册与观猹真实回跳仍需环境验收。
+上线时需协调主站与接入网站的版本，先备份数据库，在测试域名验证完成后再切换。生产 PostgreSQL、HTTPS 代理、短信注册与观猹真实回跳需分别验收。
 
-## Production login entry
+## 登录域名和发布
 
-`https://login.tashan.ac.cn` is the public login entry. Its browser routes redirect to World so existing World login state is reused. Its `/api/auth/sso/` routes proxy the existing account API. No separate account database or authentication process is deployed. Configurations downloaded from the production admin page use this login domain.
+该版本配置的入口是 `https://login.tashan.ac.cn`。浏览器页面跳转至他山世界复用登录状态，`/api/auth/sso/` 代理至现有账号 API。接入网站要核对管理页下载的登录域名、登记的 HTTPS 首页与实际回调地址。
 
-The `Deploy unified login` workflow handles code-only account API and frontend releases. Main commits containing `[auth-only]` select this workflow and skip the full-stack deployment; other main commits keep the full deployment. Both workflows share a deployment lock. It refuses dependency, Compose, or runtime changes and preserves environment files. Images and rollback manifests are retained under `/var/backups/tashan-auth/<revision>`. Database changes add SSO tables only; image rollback does not delete account or SSO data.
+仅更新账号代码时，主线提交中的 `[auth-only]` 会选择专用工作流。依赖、Compose 和运行环境变更需走完整部署。回滚镜像不会删除账号或 SSO 数据，具体步骤见[部署说明](../getting-started/deploy.md)。

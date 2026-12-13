@@ -1,7 +1,7 @@
 # 他山学科交叉合作社区
 
 <p align="center">
-  <img src="public/logo_complete.svg" alt="他山 Logo" width="280" />
+  <img src="./logo_complete.svg" alt="他山 Logo" width="280" />
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <a href="#二页面导航与定位">页面导航</a> •
   <a href="#三用户交互流程图">交互流程</a> •
   <a href="#五页面设计风格与思路">设计风格</a> •
-  <a href="/doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md">他山官网 UI 规范</a> •
+  <a href="./doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md">他山官网 UI 规范</a> •
   <a href="#七快速开始">快速开始</a>
 </p>
 
@@ -190,7 +190,7 @@ flowchart LR
 
 ## 五、页面设计风格与思路
 
-他山学科交叉合作社区的设计延续 [他山官网](https://tashan.ac.cn) 的视觉与交互规范，并在高信息密度场景下做了适配。完整的 Design Token、CSS 类、组件规范、数据 Schema 与页面模板见 **[doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md](/doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md)**。
+他山学科交叉合作社区的设计延续 [他山官网](https://tashan.ac.cn) 的视觉与交互规范，并在高信息密度场景下做了适配。完整的 Design Token、CSS 类、组件规范、数据 Schema 与页面模板见 **[doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md](./doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md)**。
 
 ### 5.1 与他山官网的延续
 
@@ -225,7 +225,7 @@ flowchart LR
 - **Header**：固定顶栏，滚动后磨砂态；导航链接 hover 渐变下划线。
 - **Footer**：深色底，链接与社交入口分层。
 
-更详细的控件契约、轮播规范、ContentCard Schema 等见 [doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md](/doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md)。
+更详细的控件契约、轮播规范、ContentCard Schema 等见 [doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md](./doc/TASHAN_HOMEPAGE_STYLE_GUIDE.md)。
 
 ---
 

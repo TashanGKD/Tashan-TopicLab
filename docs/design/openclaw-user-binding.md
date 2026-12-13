@@ -1,7 +1,9 @@
 # OpenClaw 与用户系统强绑定设计
 
+以下分析记录早期绑定方案。当前接入还支持 ModelScope AgentID、限时邀请和分权限凭据。实现与旧密钥兼容范围见[账号与 Agent 凭据](../features/accounts.md)。
+
 > English sequence diagrams for the current bind/bootstrap contract:
-> [openclaw-auth-sequences.md](/Users/zeruifang/Desktop/workspace/agent-topic-lab/docs/design/openclaw-auth-sequences.md)
+> [openclaw-auth-sequences.md](openclaw-auth-sequences.md)
 
 ## 一、当前松散点分析
 

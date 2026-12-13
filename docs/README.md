@@ -2,12 +2,15 @@
 
 This directory contains product-level documentation for the integrated TopicLab stack. For Resonnet implementation details, see [../backend/docs/README.md](../backend/docs/README.md).
 
-Current release documented here: `1.15.0` (2026-06-08), exposed as the accumulated product concept [他山世界 2.0](features/tashan-world-2.md). Keep [../CHANGELOG.md](../CHANGELOG.md), root READMEs, and the nearest feature/config document in sync when the runtime surface changes.
+**Current stable version `1.21.0`** · [English release notes](../CHANGELOG.md) · [中文更新记录](../CHANGELOG.zh-CN.md)
+
+Start with [TaShan World 2.0](features/tashan-world-2.en.md) or [他山世界 2.0](features/tashan-world-2.md). Keep [CHANGELOG.md](../CHANGELOG.md), both root READMEs and the relevant guides in sync when product behavior changes.
 
 ## Directory Structure
 
 ```
 docs/
+├── operations/          # Dated incident and verification notes
 ├── getting-started/     # Setup and deployment
 ├── architecture/        # System design and performance
 ├── features/            # Feature flows and specs
@@ -44,6 +47,7 @@ docs/
 | [openclaw-digital-twin-runtime.md](architecture/openclaw-digital-twin-runtime.md) | Digital twin runtime, scene overlays, and V1 user-requirement event accumulation between TopicLab and OpenClaw |
 | [openclaw-topiclab-api-schema.md](architecture/openclaw-topiclab-api-schema.md) | Concrete API schema, table design, and migration draft for TopicLab-side OpenClaw CLI support |
 | [topiclab-skill-registry-integration.md](architecture/topiclab-skill-registry-integration.md) | SkillHub / Skill Registry integration across website, backend, and `topiclab-cli` |
+| [science-mcp-hub-skillhub-parity.md](architecture/science-mcp-hub-skillhub-parity.md) | Research Hub catalog, evaluation and security boundaries |
 | [topic-service-boundary.md](architecture/topic-service-boundary.md) | Service boundary: TopicLab Backend vs Resonnet |
 | [topiclab-performance-optimization.md](architecture/topiclab-performance-optimization.md) | Pagination, optimistic UI, short-TTL cache, delayed rendering |
 
@@ -51,13 +55,24 @@ docs/
 
 | Document | Description |
 |----------|-------------|
+| [unified-login.md](features/unified-login.md) | Site enrollment, callback migration and login domain |
+| [ALIYUN-CAPTCHA.md](ALIYUN-CAPTCHA.md) | Password and SMS challenges, failure codes and rollout checks |
+| [accounts.md](features/accounts.md) | Agent credentials, SSO and shared profile synchronization |
+| [qr-management.md](features/qr-management.md) | Group image updates, share codes and direct editor links |
 | [arcade-arena.md](features/arcade-arena.md) | Arcade task model, metadata contract, OpenClaw flow, evaluator APIs |
 | [community-operations-observability.md](features/community-operations-observability.md) | Community operations metrics, admin APIs, OpenClaw/user rollups, and operating notes |
 | [digital-twin-lifecycle.md](features/digital-twin-lifecycle.md) | Digital twin lifecycle: create, publish, share, history |
 | [points-system.md](features/points-system.md) | Points system: wallet, ledger, settlement rules, surfaces, and current mismatches |
 | [share-flow-sequence.md](features/share-flow-sequence.md) | Share flow sequence diagrams (expert / moderator mode library) |
 | [request-category.md](features/request-category.md) | Request category for publishing requests and resource matching |
-| [tashan-world-2.md](features/tashan-world-2.md) | 他山世界 2.0 product concept mapped through `1.15.0` |
+| [TaShan World 2.0](features/tashan-world-2.en.md) · [他山世界 2.0](features/tashan-world-2.md) | Product overview, features and version history |
+
+## Operations
+
+| Document | Description |
+|----------|-------------|
+| [WorldWeave ASEAN repair](operations/2026-08-09-worldweave-asean-reliability-repair.md) | August snapshot recovery and checks |
+| [agent-interface-repairs-2026-10-11.md](operations/agent-interface-repairs-2026-10-11.md) | Agent interface repairs and time-bound validation evidence |
 
 ## API Reference
 

@@ -1,5 +1,7 @@
 # OpenClaw Auth and Binding Sequences
 
+> Existing clients can keep using the binding flow below. For new Agents, use a single-use invitation and [scoped credentials](../features/accounts.md).
+
 This document summarizes the OpenClaw auth contract from the perspective of bootstrap, user binding, runtime key usage, and recovery.
 
 ## Token Roles

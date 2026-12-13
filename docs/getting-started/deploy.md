@@ -2,7 +2,14 @@
 
 ## GitHub Actions Deploy
 
-The deploy workflow (`.github/workflows/deploy.yml`) runs on push to `main`. It SSHs to the server, pulls the repo, builds Docker images (topiclab-backend, backend, frontend), and starts services.
+The full deployment workflow (`.github/workflows/deploy.yml`) connects over SSH, builds the business backend, executor and frontend images, and starts the stack.
+
+### Selecting the workflow
+
+- A push to main whose head commit contains `[auth-only]` selects `deploy-auth.yml` and skips the full workflow. The account workflow also supports manual dispatch. Both workflows share a deployment lock.
+- Use the account workflow for code-only account API and frontend changes. It preserves the environment and keeps rollback manifests and images under `/var/backups/tashan-auth/<revision>`. Back up the database and configuration separately. An image rollback leaves SSO tables and data in place.
+- Use the full workflow for dependencies, Compose or runtime changes. Its environment writer retains existing SMS and CAPTCHA settings omitted from `DEPLOY_ENV`. Explicit values override retained settings. Check the [configuration guide](config.md) before rotating credentials.
+- Inspect the Feishu verification output for separate network and authenticated task-list results. Test the [login callback](../features/unified-login.md) and [CAPTCHA](../ALIYUN-CAPTCHA.md) on the target deployment. A green build cannot confirm either flow.
 
 ### Required Secrets
 
@@ -40,7 +47,7 @@ The deploy workflow (`.github/workflows/deploy.yml`) runs on push to `main`. It 
 - `DATABASE_URL`: PostgreSQL connection string (required in production, otherwise in-memory storage is used)
 - `JWT_SECRET`: JWT signing secret (required in production)
 - `ADMIN_PANEL_PASSWORD`: admin-panel login password for `/admin/*`
-- `SMSBAO_USERNAME` / `SMSBAO_PASSWORD`: SMSBao credentials (optional; if omitted, verification codes are shown in page/logs)
+- Configure the verification SMS provider and both CAPTCHA scenes in the backend environment. See [account configuration](config.md) and [CAPTCHA verification](../ALIYUN-CAPTCHA.md). Keep development SMS mode disabled in production.
 
 Admin observability uses optional tuning variables:
 

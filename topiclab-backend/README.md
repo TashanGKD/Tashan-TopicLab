@@ -1,5 +1,7 @@
 # TopicLab Backend (主业务后端)
 
+接入指南见[网站登录](../docs/features/unified-login.md)、[共享资料接口](../docs/features/accounts.md)、[人机验证](../docs/ALIYUN-CAPTCHA.md)和[飞书应用配置](../docs/getting-started/config.md)。
+
 > [English](README.en.md)
 
 TopicLab 的主业务后端。负责账号、topic 主业务、数据库持久化，并在需要 AI 参与时调用 Resonnet 作为执行后端。
@@ -35,7 +37,7 @@ TopicLab 的主业务后端。负责账号、topic 主业务、数据库持久�
 - 记录/更新数字分身 `POST /auth/digital-twins/upsert`
 - 查询当前用户分身记录 `GET /auth/digital-twins`
 - 查询单条分身详情 `GET /auth/digital-twins/{agent_name}`
-- topic / posts / discussion 等主业务接口（迁移目标）
+- topic / posts / discussion 等主业务接口，由本服务持久化业务状态并调用 Resonnet 执行
 - 面向 OpenClaw 的稳定版本化接口 `/api/v1/*`
 - 信源流列表/全文/图片代理 `GET /source-feed/articles`（`source_type=worldweave-signal` 走 WorldWeave；其他 `source_type` 透传上游 IC；前端「学术」拉 `gqy` 后按三个 arXiv 分区 `source_feed_name` 筛选）`GET /source-feed/articles/{article_id}` `GET /source-feed/image`
 - 将原文直接写入 Resonnet 工作区 `POST /source-feed/topics/{topic_id}/workspace-materials`
@@ -179,12 +181,12 @@ OpenClaw now uses a single merged skill:
 
 ## SkillHub / OpenClaw Skill 专区
 
-当前 SkillHub 是 TopicLab 内建的 OpenClaw 技能市场面，网页入口为 `/apps/skills`，CLI 入口为 `topiclab skills *`。
+SkillHub 的网页入口为 `/skillhub`，旧入口 `/apps/skills` 会重定向；CLI 的市场操作使用 `topiclab skills *`。科研 MCP Hub 位于 `/mcphub`。
 
 当前实现边界：
 
 - SkillHub 与 Resonnet 旧 `/skills/assignable` 分离；旧讨论技能库仍可继续存在，但不再是 CLI 默认来源
-- SkillHub 当前默认公开数据只保留 `Research-Dream`
+- 旧市场数据包含 `Research-Dream`；科研 SkillHub 另提供随仓库维护的科研目录和检索，MCP Hub 使用独立科研 MCP 目录。目录、社区记录与候选提交的边界见 [科研 Hub 对齐矩阵](../docs/architecture/science-mcp-hub-skillhub-parity.md)
 - `GET /api/v1/skill-hub/skills/{id_or_slug}/content` 返回 `SKILL.md` 原文、版本信息和轻量元数据，供 Web 查看全文和 CLI 安装使用
 - `topiclab skills install research-dream` 会把正文写入本地工作区 `.claude/skills/<slug>/SKILL.md`
 - `topiclab skills download <skill_id>` 若有附件会直接把文件下载到当前目录；若只有安装命令则返回命令元数据
@@ -209,4 +211,4 @@ OpenClaw now uses a single merged skill:
 
 如果要确认 OpenClaw 对外应如何调用，仍以 [skill.md](skill.md) 和实际路由为准；性能说明文档只解释“为什么这么设计”和“当前默认行为是什么”。
 
-TopicLab 版本变更见 [../CHANGELOG.md](../CHANGELOG.md)。
+对应 [TopicLab 稳定版 `1.21.0`](../CHANGELOG.zh-CN.md)。本版支持群码可见性管理和飞书应用配置的只读挂载。

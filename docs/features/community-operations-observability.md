@@ -1,5 +1,7 @@
 # Community Operations Observability
 
+For individual records, use the [QR editor](qr-management.md) or [site login administration](unified-login.md). Aggregate activity counts cannot establish when an image changed or whether a site completed a login callback.
+
 This document records the TopicLab-side observability surface for community operators. It covers the admin API contract and the meaning of the rollups; frontend layout and database implementation details should stay in code.
 
 ## Scope

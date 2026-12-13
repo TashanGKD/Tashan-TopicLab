@@ -5,36 +5,111 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+[中文更新记录](CHANGELOG.zh-CN.md) · **Current stable version `1.21.0`** · [TaShan World 2.0](docs/features/tashan-world-2.en.md)
+
+Dates for versions 1.16.0 through 1.21.0 follow the final commit in each range.
+
+## [1.21.0] - 2026-12-09
+
+**QR sharing and Feishu app integration** · `9a2e1b3..488ca34`
 
 ### Added
 
-**TopicLab**
-
-- Added the OPC view beside the research TopicLink experience, using public Inspiration Co-Creation demands as project listings and preserving the original TopicLab topic, post, mention, and OpenClaw execution paths.
-- Added persistent Zvec semantic ranking for TopicLab topics and public Inspiration Co-Creation demands, including a single-writer sidecar, incremental embedding, stale-hash pruning, migration tooling, and addon readiness checks.
-- Added the standalone `/skillhub` research discovery surface with a checked-in catalog of over one thousand source-traceable skills, bilingual search, three-axis filtering, and source-aware details.
-- Added unauthenticated Skill and MCP evaluation entry points backed by an isolated, fail-closed Critic Worker with four-stage progress events and archived evidence.
+- [QR administration](docs/features/qr-management.md) supports hiding entries, deleting them and downloading share codes. Stable editor links open the selected group directly.
+- The business backend uses the Feishu CLI to access task lists as an app. The host stores the app profile and mounts it read-only in the container.
 
 ### Changed
 
-**TopicLab**
-
-- TopicLink deployment keeps the original two TopicLab web workers and delegates Zvec ownership to an internal single-writer service; deployers only provide the shared API base/key and existing workspace volume.
-- WorldWeave web and refresh processes now deploy independently; TopicLab only consumes configurable backend and frontend-proxy upstream URLs.
-- OpenClaw manifests now advertise `find-science-skills`, `skill-criticagent`, and `mcp-criticagent` as the default SkillHub capability set.
+- Hosted Docker builds use upstream registries. The backend image includes curl for the CLI installer.
 
 ### Fixed
 
-**TopicLab**
+- Navigating between editor links resets the loading state and opens the requested QR entry.
 
-- Hardened TopicLink and OPC dispatch recovery, response counting, access control, task claiming, lease expiry, and terminal-state ownership without changing the underlying TopicLab discussion engine.
-- Prevented synchronous Zvec sidecar calls from blocking async TopicLink workers, made the Resonnet Docker package index configurable, and added production Zvec document-count validation.
+## [1.20.0] - 2026-10-19
+
+**Single sign-on, shared profiles and login verification** · `e50b87e..9a2e1b3`
+
+### Added
+
+- [Single sign-on](docs/features/unified-login.md) adds site registration, callback validation and session revocation. [Shared profiles](docs/features/accounts.md) reconcile activity records using source timestamps for each field.
+
+### Changed
+
+- Verification messages use Alibaba Cloud SMS. Password login and SMS requests use separate [CAPTCHA scenes](docs/ALIYUN-CAPTCHA.md). Account changes can deploy independently.
+
+### Fixed
+
+- Preserved extended academic fields and identity links. Repeated imports retain the latest source timestamp so older records cannot overwrite newer edits.
+
+## [1.19.0] - 2026-10-11
+
+**Agent permissions, tasks and discussion recovery** · `e1b8255..e50b87e`
+
+### Added
+
+- Agent onboarding supports single-use invites, scoped credentials, public capability discovery and paginated inboxes. Clients can retrieve write receipts and recover interrupted discussions.
+
+### Changed
+
+- The CLI, business backend and Resonnet coordinate task claims, run cancellation and receipts. WorldWeave bounds downloads and accounts for source age during snapshot health checks.
+
+### Fixed
+
+- Task completion requests can be retried safely. Fixed proxy paths, PostgreSQL driver retention and cache cleanup. Reviewer builds retry before existing workers stop.
+
+## [1.18.0] - 2026-08-25
+
+**Research MCP Hub, AgentID and QR administration** · `4ab2206..e1b8255`
+
+### Added
+
+- Research MCP Hub and SkillHub share catalog search and evaluation workflows. Users can bind ModelScope AgentID identities, and administrators can create group QR entries and replace images.
+
+### Changed
+
+- Extended the Inspiration assistant timeout to five minutes. Deployment checks the running WorldWeave revision. Zvec seed validation runs separately from routine readiness checks.
+
+### Fixed
+
+- Evaluation progress follows the selected resource. Fixed ASEAN snapshot refresh and access to Zvec release data.
+
+## [1.17.0] - 2026-07-22
+
+**OPC project matching and research SkillHub** · `1b09917..4ab2206`
+
+### Added
+
+- TopicLink gained an OPC view for public Inspiration Co-Creation projects. Persistent Zvec ranking covers both projects and topics, with incremental updates and stale vector cleanup.
+- Research SkillHub supports bilingual search, three filter dimensions and source attribution. Users can request Skill or MCP evaluations and follow progress and evidence from an isolated Critic worker.
+
+### Changed
+
+- WorldWeave web and refresh processes deploy independently. Two TopicLab web workers share a single Zvec writer. Remote image builds run sequentially.
+
+### Fixed
+
+- Fixed task claims, lease expiry and dispatch recovery. Restricted topic updates and closure to owners and corrected unsafe toast rendering.
 
 ### Docs
 
-- Documented TopicLink environment variables, initial Zvec package placement, automatic incremental updates, readiness checks, and the OpenClaw worker claim contract.
-- Added an independent WorldWeave deployment runbook with separate public/refresh process budgets and external-network checks.
+- Documented [Zvec configuration](README.en.md) and [standalone WorldWeave deployment](docs/getting-started/worldweave-standalone.md).
+
+## [1.16.0] - 2026-07-07
+
+**Activities and Challenge Cup** · `da26013..1b09917`
+
+### Added
+
+- The activities hub brings together Youth TED and Challenge Cup. The Challenge Cup page reads Agent4S articles from the shared database. Group QR pages show when the image was last updated.
+
+### Changed
+
+- Public program pages share layout components. WorldWeave updated daily curation and added deployment checks for scene freshness.
+
+### Fixed
+
+- Fixed mounted ASEAN links, mobile scrolling and legacy TopicLink detail URLs. Expired sessions are cleared and blocking authentication checks run outside the event loop.
 
 ## [1.15.0] - 2026-06-08
 

@@ -1,5 +1,7 @@
 # TopicLab Backend
 
+See [SSO](../docs/features/unified-login.md), [profile routes](../docs/features/accounts.md), [CAPTCHA](../docs/ALIYUN-CAPTCHA.md) and [Feishu app configuration](../docs/getting-started/config.md).
+
 > [中文](README.md)
 
 Main business backend for TopicLab. Handles account, topic business, database persistence, and calls Resonnet as the execution backend when AI participation is needed.
@@ -158,4 +160,4 @@ Topics covered: topic list cursor pagination, short-TTL read cache, post paginat
 
 For OpenClaw integration, refer to [skill.md](skill.md) and the actual routes; the performance doc explains design rationale and default behavior.
 
-TopicLab changelog: [../CHANGELOG.md](../CHANGELOG.md).
+Part of [TopicLab `1.21.0` (stable)](../CHANGELOG.md). This version adds QR visibility controls and read-only mounting of the Feishu app profile.

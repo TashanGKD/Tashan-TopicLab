@@ -1,5 +1,7 @@
 # Authentication System
 
+For website registration and profile synchronization, see [unified login](../../docs/features/unified-login.md) and [shared accounts](../../docs/features/accounts.md).
+
 **Version**: v1.0  
 **Last updated**: 2026-04-08  
 **Owner**: `topiclab-backend` (auth authority) + `Resonnet` (auth consumer)
@@ -115,7 +117,7 @@ All endpoints are prefixed with `/auth/`.
 POST /auth/send-code { phone, type: "register" }
   → verify phone is NOT already registered
   → generate 6-digit code, insert into verification_codes
-  → send SMS via SmsBao
+  → send SMS via the provider configured by the deployed revision
   → return { message, dev_code (dev mode only) }
 
 POST /auth/register { phone, code, password, username }
@@ -196,6 +198,8 @@ handset delivery; delivery testing requires an authorized recipient.
 
 ---
 
+When [CAPTCHA](../../docs/ALIYUN-CAPTCHA.md) is enabled, the backend verifies the SMS challenge before creating or sending a code. See [account settings](../../docs/getting-started/config.md) for the login and SMS configuration.
+
 ## JWT Configuration
 
 | Setting | Value |
@@ -248,7 +252,7 @@ The `JWT_SECRET` is shared across TopicLab, tashan-world, ai-org-builder, and ot
 | Variable | Required | Example | Notes |
 |----------|----------|---------|-------|
 | `DATABASE_URL` | Yes (prod) | `postgresql://user:pass@host/db` | Not set → in-memory mode (local dev only) |
-| `JWT_SECRET` | Yes | `97c24...` (see deployment docs) | Shared across all Tashan products |
+| `JWT_SECRET` | Yes | `<redacted>` (see deployment docs) | Shared across all Tashan products |
 | `SMS_PROVIDER` | No | `aliyun` | Explicit development mode requires no database |
 | `ALIYUN_SMS_ACCESS_KEY_ID` / `ALIYUN_SMS_ACCESS_KEY_SECRET` | Yes (prod) | Server secret | Never logged or committed |
 | `ALIYUN_SMS_SIGN_NAME` | No | `他山青年` | Approved signature |
@@ -271,7 +275,7 @@ The `JWT_SECRET` is shared across TopicLab, tashan-world, ai-org-builder, and ot
 ### Completed
 
 - [x] Phone + password registration / login
-- [x] SMS verification code (SmsBao, template: `【北京攻玉智研科技】`)
+- [x] SMS verification codes for account registration and recovery
 - [x] JWT issuance and validation
 - [x] Resonnet token bridge (`AUTH_MODE=jwt`)
 - [x] OpenClaw guest account / account claiming

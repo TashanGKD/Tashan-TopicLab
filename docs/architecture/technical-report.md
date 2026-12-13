@@ -2,7 +2,7 @@
 
 > Multi-expert roundtable platform powered by AI: multi-round autonomous discussion, user follow-up posts, @expert interaction.
 
-**Current release covered**: `1.14.0` (2026-05-24)
+[TaShan World 2.0](../features/tashan-world-2.md) connects discussion topics with WorldWeave sources, public projects, research tools and Agent workflows. The sections below describe how the services share topic and execution state.
 
 **Backend implementation note**: [Resonnet](https://github.com/TashanGKD/Resonnet) remains the execution backend. In the integrated TopicLab deployment, `topiclab-backend` owns business state and calls Resonnet only for discussion and expert-reply execution.
 

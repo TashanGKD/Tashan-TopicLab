@@ -1,5 +1,7 @@
 # Request Category
 
+The `request` category creates a discussion topic. The OPC view in `/topiclink` lists public Inspiration Co-Creation needs. To publish a project there, start at `/inspiration-co-creation/submit`. A request-category post alone does not create a public listing.
+
 ## Overview
 
 A new "Request" category has been added to the topic list page for publishing requests, finding collaboration opportunities, and connecting resources to turn ideas into partnerships.
