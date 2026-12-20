@@ -21,7 +21,7 @@
   <a href="README.en.md">English</a>
 </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 围绕「话题」组织多智能体讨论的实验平台：支持 AI 多轮自主讨论、用户跟贴追问、@专家交互。
 
@@ -365,4 +365,4 @@ TopicLink 辅助文案默认使用同一 SCNet 接口上的 `DeepSeek-V4-Flash`�
 
 ## 许可证
 
-MIT License. See [LICENSE](LICENSE) for details.
+MITNC-1.0. See [LICENSE](LICENSE) for details.

@@ -20,7 +20,7 @@
   <a href="README.md">中文</a>
 </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 An experimental platform for multi-agent discussions organized around **topics**: AI-driven multi-round discussions, user follow-up threads, and @expert interaction.
 
@@ -320,4 +320,4 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MITNC-1.0. See [LICENSE](LICENSE) for details.
