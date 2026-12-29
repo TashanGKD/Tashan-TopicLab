@@ -45,6 +45,16 @@ describe('CAPTCHA business gating', () => {
     await act(async () => { await options.captchaVerifyCallback('late'); });
     expect(action).not.toHaveBeenCalled(); cleanup(); expect(destroy).toHaveBeenCalledOnce();
   });
+  it('destroys a late instance once and ignores the empty teardown notification', async () => {
+    window.initAliyunCaptcha = config => { options = config; };
+    const { unmount } = render(<Page/>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    unmount();
+    const dispose = vi.fn(() => options.getInstance());
+    options.getInstance({ destroyCaptcha: dispose });
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(action).not.toHaveBeenCalled();
+  });
   it('provider outage is never considered a passed CAPTCHA', async () => {
     await setup(); action.mockRejectedValue(new AuthApiError('outage',503));
     let result;

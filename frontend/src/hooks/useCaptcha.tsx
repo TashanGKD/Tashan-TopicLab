@@ -5,7 +5,7 @@ type Instance = { destroyCaptcha: () => void; hide?: () => void };
 type Options = {
   SceneId: string; mode: 'popup'; element: string; button: string;
   captchaVerifyCallback: (token: string) => Promise<{ captchaResult: boolean; bizResult: boolean }>;
-  onBizResultCallback: () => void; getInstance: (instance: Instance) => void;
+  onBizResultCallback: () => void; getInstance: (instance?: Instance | null) => void;
   onError: () => void; slideStyle: { width: number; height: number }; language: 'cn'; rem: number;
 };
 declare global {
@@ -75,6 +75,8 @@ export function useCaptcha(purpose: 'sms' | 'login') {
           slideStyle: { width: 320, height: 40 }, rem: Math.min(1, (window.innerWidth - 24) / 360),
           onBizResultCallback: () => {},
           getInstance: (value) => {
+            // Aliyun calls getInstance(undefined) synchronously during destroyCaptcha.
+            if (!value) return;
             if (disposed) { value.destroyCaptcha(); return; }
             instance.current = value;
             readyAt.current = Date.now() + 2100;
@@ -117,7 +119,9 @@ export function useCaptcha(purpose: 'sms' | 'login') {
     void setup();
     return () => {
       disposed = true; clearTimeout(readyTimer);
-      instance.current?.destroyCaptcha(); instance.current = undefined;
+      const current = instance.current;
+      instance.current = undefined;
+      current?.destroyCaptcha();
       if (pending.current) {
         clearTimeout(pending.current.timer);
         pending.current.reject(new Error('验证已结束，请重新操作')); pending.current = undefined;

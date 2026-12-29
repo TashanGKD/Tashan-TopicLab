@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Login from './Login';
 import ForgotPassword from './ForgotPassword';
 import Register from './Register';
@@ -13,6 +13,46 @@ const params = new URLSearchParams({sso_client:'site-test',sso_redirect:'https:/
 beforeEach(()=>{localStorage.clear();vi.spyOn(authApi,"getCaptchaConfig").mockResolvedValue({enabled:false});});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 describe('SSO navigation',()=>{
+  it('switches between ready login and registration when CAPTCHA teardown clears the instance', async () => {
+    vi.useFakeTimers();
+    vi.mocked(authApi.getCaptchaConfig).mockResolvedValue({
+      enabled: true, prefix: 'test', region: 'cn', scenes: { login: 'login', sms: 'sms' },
+    });
+    vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({ registration_requires_sms: true, skip_sms_until: null });
+    const destroyed: string[] = [];
+    window.initAliyunCaptcha = options => {
+      options.getInstance({
+        destroyCaptcha() {
+          destroyed.push(options.SceneId);
+          options.getInstance(undefined);
+        },
+      });
+    };
+    try {
+      render(
+        <MemoryRouter initialEntries={[`/sso/login?${params}`]}>
+          <Routes>
+            <Route path="/sso/login" element={<Login />} />
+            <Route path="/sso/register" element={<Register />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
+      expect(screen.getByRole('button', { name: '登录' })).toBeEnabled();
+      fireEvent.click(screen.getByRole('link', { name: '立即注册' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
+      expect(screen.getByRole('heading', { name: '创建账号' })).toBeTruthy();
+      const back = screen.getByRole('link', { name: '立即登录' });
+      expect(back.getAttribute('href')).toBe(`/sso/login?${params}`);
+      fireEvent.click(back);
+      expect(destroyed).toEqual(['login', 'sms']);
+      expect(screen.getByRole('link', { name: '立即注册' }).getAttribute('href')).toBe(`/sso/register?${params}`);
+    } finally {
+      cleanup();
+      delete window.initAliyunCaptcha;
+      vi.useRealTimers();
+    }
+  });
   it('preserves PKCE/state through registration and password recovery',()=>{
     render(<MemoryRouter initialEntries={[`/login?${params}`]}><Login/></MemoryRouter>);
     expect(screen.getByRole('link',{name:'立即注册'}).getAttribute('href')).toBe(`/sso/register?${params}`);

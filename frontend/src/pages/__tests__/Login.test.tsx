@@ -11,6 +11,7 @@ vi.mock('../../api/auth', async () => {
     ...actual,
     authApi: {
       ...actual.authApi,
+      getCaptchaConfig: vi.fn(async () => ({ enabled: false })),
       login: vi.fn(() => Promise.resolve({
         message: 'ok',
         token: 'jwt-token',
@@ -58,12 +59,13 @@ describe('Login', () => {
   it('returns to an inspiration claim link carried by the next query after login', async () => {
     renderLogin('/login?next=%2Finspiration-co-creation%2Fneeds%2Ftesta-be83b158%3Fclaim_token%3Dclaim-token-123')
 
+    await waitFor(() => expect(screen.getByRole('button', { name: '登录' })).toBeEnabled())
     fireEvent.change(screen.getByPlaceholderText('请输入手机号'), { target: { value: '13800138000' } })
     fireEvent.change(screen.getByPlaceholderText('请输入密码'), { target: { value: 'password123' } })
     fireEvent.click(screen.getByRole('button', { name: '登录' }))
 
     await waitFor(() => {
-      expect(authApi.login).toHaveBeenCalledWith('13800138000', 'password123', null)
+      expect(authApi.login).toHaveBeenCalledWith('13800138000', 'password123', null, undefined)
       expect(localStorage.getItem('auth_token')).toBe('jwt-token')
     })
 
