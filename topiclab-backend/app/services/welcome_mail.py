@@ -18,14 +18,13 @@ TEXT = "\n\n".join(("您好！", OPENING, INVITATION, CTA + "\n" + URL, CLOSING 
 
 
 def add_html(message: EmailMessage):
-    logo, mountains = (make_msgid(domain="tashan.ac.cn") for _ in range(2))
+    banner = make_msgid(domain="auth.tashan.ac.cn")
     template = Template((ASSETS / "message.html").read_text(encoding="utf-8"))
     values = dict(subject=SUBJECT, tagline=TAGLINE, opening=OPENING, invitation=INVITATION,
                   cta=CTA, url=URL, closing=CLOSING, footer=FOOTER, preview=TAGLINE,
-                  logo=logo[1:-1], mountains=mountains[1:-1])
+                  banner=banner[1:-1])
     content = template.substitute({k: escape(v) for k, v in values.items()})
     message.add_alternative(content, subtype="html")
     html_part = message.get_payload()[-1]
-    for cid, filename, mime in ((logo, "tashan.png", "png"), (mountains, "mountains.webp", "webp")):
-        html_part.add_related((ASSETS / filename).read_bytes(), maintype="image", subtype=mime,
-                              cid=cid, disposition="inline")
+    html_part.add_related((ASSETS / "banner.png").read_bytes(), maintype="image", subtype="png",
+                          cid=banner, disposition="inline")
