@@ -145,11 +145,11 @@ export const authApi = {
     return res.json();
   },
 
-  register: async (phone: string, code: string, password: string, username: string, claimToken?: string | null): Promise<AuthResponse> => {
+  register: async (phone: string, code: string, password: string, username: string, claimToken?: string | null, email?: string): Promise<AuthResponse> => {
     const res = await fetch(`${API_BASE}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, code, password, username, claim_token: claimToken ?? null }),
+      body: JSON.stringify({ phone, code, password, username, claim_token: claimToken ?? null, email: email?.trim() || undefined }),
     });
     if (!res.ok) {
       throw new Error(await readApiError(res, '注册失败'));

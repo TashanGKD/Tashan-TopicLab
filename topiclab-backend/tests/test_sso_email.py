@@ -1,5 +1,6 @@
 """Exercise the auth router with a disposable DB. No messages leave the process."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 import secrets
@@ -21,6 +22,7 @@ def flow(monkeypatch):
     init_auth_tables()
     app = FastAPI()
     app.include_router(sso.router, prefix="/auth")
+    app.include_router(auth.router, prefix="/auth")
     client = TestClient(app)
     address = f"{secrets.token_hex(8)}@example.org"
     origin = "https://" + secrets.token_hex(8) + ".example.org"
@@ -187,3 +189,67 @@ def test_smtp_ssl_only(monkeypatch, name, subject):
         assert wire["From"].addresses[0].display_name == name
         assert wire["From"].addresses[0].addr_spec == "notice@gaia.tashan.ac.cn"
         assert wire["Subject"] == subject and wire["To"] == "recipient@example.org"
+
+
+@pytest.fixture
+def registration(flow, monkeypatch):
+    post, letters, uid, cfg, verifier, address, client, body = flow
+    monkeypatch.setattr(auth, "register_sms_bypass_active", lambda: False)
+    phone = "139" + str(secrets.randbelow(10**8)).zfill(8)
+    code = str(secrets.randbelow(10**6)).zfill(6)
+    with get_db_session() as db:
+        db.execute(text("""INSERT INTO verification_codes(phone,code,type,expires_at)
+                        VALUES (:phone,:code,'register',:expires)"""),
+                   dict(phone=phone, code=code, expires=datetime.now(timezone.utc) + timedelta(minutes=5)))
+
+    def signup(**extras):
+        payload = dict(phone=phone, code=code, username="Test", password=secrets.token_urlsafe(12))
+        return client.post("/auth/register", json={**payload, **extras})
+
+    def authorize(result):
+        assert result.status_code == 200
+        headers = {"Authorization": "Bearer " + result.json()["token"]}
+        fields = {k: v for k, v in body.items() if k not in ("email", "profile_version")}
+        return client.post("/auth/sso/authorize", json=fields, headers=headers)
+
+    return signup, authorize, phone
+
+
+def test_optional_registration_contact_and_direct_gaia_return(flow, registration):
+    _, letters, _, cfg, verifier, address, *_ = flow
+    signup, authorize, phone = registration
+    assert signup(email=address, code="").status_code == 400
+    assert signup(email="invalid").status_code == 422
+    assert not letters
+    with get_db_session() as db:
+        assert not db.execute(text("SELECT 1 FROM users WHERE phone=:p"), {"p":phone}).scalar()
+    result = signup(email="  " + address.replace("example.org", "EXAMPLE.ORG") + "  ")
+    grant = authorize(result)
+    assert grant.status_code == 200
+    assert address not in result.text
+    user = service.exchange(cfg["client_id"], cfg["client_secret"], grant.json()["code"], cfg["redirect_uri"], verifier)
+    assert user["user"]["profile"]["email"] == address
+    assert signup(email="other@example.org").status_code == 400
+    assert authorize(result).status_code == 200
+    assert len(letters) == 1 and letters[0][:3] == (address, "他山", "欢迎来到他山")
+
+
+@pytest.mark.parametrize("extras", [{}, {"email": None}, {"email": "   "}])
+def test_can_register_without_email_then_fill_for_gaia(flow, registration, extras):
+    _, letters, _, cfg, verifier, address, client, body = flow
+    signup, authorize, _ = registration
+    result = signup(**extras)
+    grant = authorize(result)
+    assert grant.status_code == 428 and grant.json()["detail"]["code"] == "EMAIL_REQUIRED"
+    assert not letters
+    headers = {"Authorization": "Bearer " + result.json()["token"]}
+    assert client.post("/auth/sso/email", json=body, headers=headers).status_code == 200
+    assert authorize(result).status_code == 200
+    assert len(letters) == 1 and letters[0][0] == address
+
+
+def test_registration_survives_unavailable_mail(flow, registration):
+    signup, authorize, _ = registration
+    with patch.object(email, "deliver", side_effect=smtplib.SMTPException("mail unavailable")):
+        result = signup(email=flow[5])
+    assert authorize(result).status_code == 200

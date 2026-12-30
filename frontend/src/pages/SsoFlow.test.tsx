@@ -141,6 +141,51 @@ describe('SSO notification email', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each([
+    { entry: 'direct', email: '', route: '/sso/register' },
+    { entry: 'Gaia', email: 'hello@example.org', route: '/sso/register?' + gaia },
+  ])('submits $entry SMS registration with optional email and no email verification request', async ({ email, route }) => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ token: 'fresh-token', user }))
+      .mockResolvedValueOnce(Response.json({ code: 'grant' }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({ registration_requires_sms: true, skip_sms_until: null });
+    render(<MemoryRouter initialEntries={[route]}><Register /></MemoryRouter>);
+    const submit = await screen.findByRole('button', { name: '注册' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    const field = screen.getByLabelText('邮箱（选填）');
+    expect(field).not.toBeRequired();
+    expect(field).toHaveAttribute('type', 'email');
+    expect(field).toHaveAccessibleDescription(/他山欢迎邮件.*通知.*无需邮箱验证码/);
+    expect(screen.queryByText(/进入 Gaia 前需补填/) !== null).toBe(Boolean(email));
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: user.username } });
+    fireEvent.change(screen.getByLabelText('手机号'), { target: { value: user.phone } });
+    fireEvent.change(screen.getByLabelText('验证码'), { target: { value: '012345' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'test-password' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'test-password' } });
+    if (email) fireEvent.change(field, { target: { value: ' ' + email + ' ' } });
+    fireEvent.click(submit);
+    if (email) {
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(
+        gaia.get('sso_redirect') + '?code=grant&state=' + gaia.get('sso_state'),
+      ));
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/auth/register', '/api/auth/sso/authorize']);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(authorization);
+      expect(screen.queryByLabelText('邮箱地址')).toBeNull();
+    } else {
+      expect(await screen.findByText('已登录他山账号')).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(replace).not.toHaveBeenCalled();
+    }
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/register');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      phone: user.phone, code: '012345', password: 'test-password', username: user.username,
+      claim_token: null, ...(email ? { email } : {}),
+    });
+  });
+
   it.each(['login', 'register'])('uses the new %s session without repeating credentials or sending automatically', async entry => {
     const fetchMock = vi.fn().mockResolvedValueOnce(required());
     vi.stubGlobal('fetch', fetchMock);

@@ -15,7 +15,7 @@ from urllib.parse import quote, urlencode
 
 import bcrypt
 import httpx
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from jose import JWTError, jwt
@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from app.storage.database.postgres_client import get_db_session
+from app.services import sso_email
 from app.services.openclaw_runtime import (
     create_or_rotate_openclaw_key_for_user,
     ensure_active_openclaw_key_for_user,
@@ -142,6 +143,7 @@ class SendCodeRequest(BaseModel):
 
 
 class RegisterRequest(BaseModel):
+    email: Optional[str] = Field(default=None, max_length=180, description="通知邮箱（选填）")
     username: str = Field(..., min_length=1, max_length=50, description="用户名")
     phone: str = Field(..., pattern=r"^1[3-9]\d{9}$", description="手机号")
     code: str = Field(default="", max_length=6, description="验证码；限时免验证期间可留空")
@@ -1984,7 +1986,9 @@ async def register_config():
 
 
 @router.post("/register")
-async def register(req: RegisterRequest):
+async def register(req: RegisterRequest, background: BackgroundTasks):
+    raw_email = (req.email or "").strip()
+    address = sso_email.normalize(raw_email) if raw_email else None
     skip_sms = register_sms_bypass_active()
     if not skip_sms:
         c = (req.code or "").strip()
@@ -2045,6 +2049,12 @@ async def register(req: RegisterRequest):
                     "is_guest": bool(row[4]),
                     "created_at": _to_iso_datetime(row[5]),
                 }
+                if address:
+                    # Save with the account so the first SSO handoff sees this address.
+                    session.execute(
+                        text("INSERT INTO user_profiles(user_id, email) VALUES (:uid, :email)"),
+                        {"uid": user["id"], "email": address},
+                    )
                 claim_status, claim_detail = claim_guest_openclaw_account(
                     req.claim_token,
                     target_user_id=int(user["id"]),
@@ -2056,6 +2066,8 @@ async def register(req: RegisterRequest):
                 raise HTTPException(status_code=400, detail="该手机号已注册") from None
             logger.exception("Register failed due to unexpected database integrity error for phone=%s", req.phone)
             raise HTTPException(status_code=500, detail="注册失败，请稍后重试") from None
+        if address:
+            background.add_task(sso_email.welcome, int(user["id"]), address)
     else:
         if not skip_sms and not _verify_dev_code(req.phone, req.code, "register"):
             raise HTTPException(status_code=400, detail="验证码错误或已过期")
@@ -2063,6 +2075,8 @@ async def register(req: RegisterRequest):
             raise HTTPException(status_code=400, detail="该手机号已注册")
         hashed_password = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         user = _create_dev_user(req.phone, hashed_password, req.username)
+        if address:
+            user["email"] = address
         user["is_admin"] = _is_admin_identity(user["id"], req.phone)
         user["created_at"] = user["created_at"]
         claim_status = None

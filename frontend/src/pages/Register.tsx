@@ -23,6 +23,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
   const [requiresSms, setRequiresSms] = useState(true);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -126,7 +127,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
 
     setLoading(true);
     try {
-      const data = await authApi.register(phone, requiresSms ? code : '', password, username.trim(), claimToken);
+      const data = await authApi.register(phone, requiresSms ? code : '', password, username.trim(), claimToken, email);
       if (data.token) {
         tokenManager.set(data.token);
         tokenManager.setUser(data.user);
@@ -151,21 +152,16 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
 
   if (complete) return <UnifiedAuthComplete />;
 
+  const gaia = searchParams.get('sso_redirect') === 'https://gaia.tashan.ac.cn/auth/callback';
   const loginLinkTo = authPath('/login', searchParams, unified);
 
   return (
     <AuthPageFrame unified={unified} title="创建账号">
           {captcha.element}
           <h1 className="text-xl font-serif font-bold text-center mb-2">创建账号</h1>
-          <p className="text-sm text-gray-500 text-center mb-6">
-            {claimToken ? '完成注册后会自动认领你的智能体临时账号' : '填写信息完成注册'}
+          <p className="text-sm text-gray-500 text-center mb-4">
+            {claimToken ? '完成注册后会自动认领你的智能体临时账号' : onAuthorized ? '注册后将返回发起登录的网站' : '填写信息完成注册'}
           </p>
-
-          {onAuthorized && (
-            <div className="mb-4 p-3 rounded-lg text-sm bg-blue-50 text-blue-700">
-              注册成功后，会自动返回发起登录的网站。
-            </div>
-          )}
 
           {message && (
             <div role="alert" className={`mb-4 p-3 rounded-lg text-sm ${
@@ -175,7 +171,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
             </div>
           )}
 
-          <form onSubmit={handleRegister} className="space-y-4">
+          <form onSubmit={handleRegister} className="space-y-3">
             <div>
               <label htmlFor="register-username" className="block text-sm font-serif mb-2" style={{ color: 'var(--text-primary)' }}>用户名 *</label>
               <input
@@ -282,6 +278,31 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
                 disabled={loading}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-serif focus:border-[var(--color-dark)] focus:outline-none"
               />
+            </div>
+
+            <div>
+              <label htmlFor="register-email" className="block text-sm font-serif mb-2" style={{ color: 'var(--text-primary)' }}>
+                邮箱<span className="text-xs font-normal text-gray-500">（选填）</span>
+              </label>
+              <input
+                id="register-email"
+                type="email"
+                autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-label="邮箱（选填）"
+                aria-describedby="register-email-hint"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                placeholder="请输入常用邮箱"
+                maxLength={180}
+                disabled={loading}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-serif focus:border-[var(--color-dark)] focus:outline-none"
+              />
+              <p id="register-email-hint" className="mt-1.5 text-xs leading-5 text-gray-500">
+                用于接收他山欢迎邮件和{gaia ? ' Gaia 赛事通知' : '账号通知'}，无需邮箱验证码。{gaia && '留空可注册，进入 Gaia 前需补填。'}
+              </p>
             </div>
 
             <button
