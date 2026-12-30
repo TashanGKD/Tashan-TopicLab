@@ -1,7 +1,7 @@
 """First-party SSO with per-client callbacks, mandatory PKCE and revocable sessions."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, Query
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from fastapi.routing import APIRoute
 from fastapi.exceptions import RequestValidationError
@@ -53,11 +53,6 @@ class EmailRequest(AuthorizeRequest):
     model_config = ConfigDict(extra='forbid')
     email: str = Field(min_length=3, max_length=180)
     profile_version: int = Field(ge=1, le=9007199254740990, strict=True)
-
-
-class VerifyEmailRequest(EmailRequest):
-    challenge_id: str = Field(pattern=r'^[a-f0-9]{48}$')
-    code: str = Field(pattern=r'^[0-9]{6}$')
 
 
 class ClientCredentials(BaseModel):
@@ -132,18 +127,14 @@ async def authorize(req: AuthorizeRequest, user=Depends(get_current_user)):
     return await run_in_threadpool(service.authorize, int(user['sub']), req.client_id, req.redirect_uri, req.code_challenge)
 
 
-@router.post('/sso/email/send')
-async def send_email_code(req: EmailRequest, user=Depends(get_current_user)):
+@router.post('/sso/email')
+async def save_contact_email(req: EmailRequest, background: BackgroundTasks, user=Depends(get_current_user)):
     if user.get('auth_type') != 'jwt':
         raise HTTPException(403, '请使用用户账号登录')
-    return await run_in_threadpool(sso_email.send_code, int(user['sub']), req)
-
-
-@router.post('/sso/email/verify')
-async def verify_email(req: VerifyEmailRequest, user=Depends(get_current_user)):
-    if user.get('auth_type') != 'jwt':
-        raise HTTPException(403, '请使用用户账号登录')
-    return await run_in_threadpool(sso_email.verify_code, int(user['sub']), req)
+    uid = int(user['sub'])
+    address = await run_in_threadpool(sso_email.save_contact, uid, req)
+    background.add_task(sso_email.welcome, uid, address)
+    return {'ok': True}
 
 
 @router.post('/sso/token')

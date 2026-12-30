@@ -261,8 +261,8 @@ def _session_user(db, client_id, client_secret, token):
     u = _user(db, record['user_id'])
     if u['version'] != record['user_version']:
         raise HTTPException(401, '统一认证会话已撤销')
-    if sso_email.required(c) and not sso_email.verified(db, u):
-        raise HTTPException(401, '请重新登录并验证邮箱')
+    if sso_email.required(c) and not sso_email.has_contact(u):
+        raise HTTPException(401, '请重新登录并填写邮箱')
     return u, record
 
 

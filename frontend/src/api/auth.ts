@@ -82,7 +82,7 @@ export interface OpenClawKeyInfo {
 export class AuthApiError extends Error {
   status: number
 
-  constructor(message: string, status: number, readonly retryAfter?: number) {
+  constructor(message: string, status: number) {
     super(message)
     this.name = 'AuthApiError'
     this.status = status
@@ -96,7 +96,7 @@ export interface SsoEmailProfile {
 
 export class SsoEmailRequired extends AuthApiError {
   constructor(readonly profile: SsoEmailProfile) {
-    super('请验证通知邮箱', 428);
+    super('请填写通知邮箱', 428);
   }
 }
 
@@ -106,27 +106,6 @@ interface SsoEmailRequest extends SsoEmailProfile {
   state: string | null;
   code_challenge: string | null;
   code_challenge_method: 'S256';
-}
-
-export interface SsoEmailChallenge {
-  challenge_id: string;
-  expires_in: number;
-  resend_after: number;
-}
-
-async function ssoEmailPost(action: 'send' | 'verify', token: string, body: SsoEmailRequest) {
-  const response = await fetch(API_BASE + '/auth/sso/email/' + action, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!response.ok) {
-    const retry = Number(response.headers.get('Retry-After'));
-    throw new AuthApiError(await readApiError(response, '邮箱验证暂不可用，请稍后重试'), response.status,
-      Number.isInteger(retry) && retry > 0 ? retry : undefined);
-  }
-  return response.json();
 }
 
 function isInvalidAuthStatus(status: number) {
@@ -225,7 +204,7 @@ export const authApi = {
     });
     if (res.status === 428) {
       const { detail } = await res.json();
-      if (detail?.code === 'EMAIL_VERIFICATION_REQUIRED' && Number.isSafeInteger(detail.profile_version)
+      if (detail?.code === 'EMAIL_REQUIRED' && Number.isSafeInteger(detail.profile_version)
           && detail.profile_version > 0 && typeof detail.email === 'string') {
         throw new SsoEmailRequired({ email: detail.email, profile_version: detail.profile_version });
       }
@@ -237,17 +216,18 @@ export const authApi = {
     return res.json();
   },
 
-  sendSsoEmail: async (token: string, body: SsoEmailRequest): Promise<SsoEmailChallenge> => {
-    const data = await ssoEmailPost('send', token, body);
-    if (!data?.challenge_id || !Number.isFinite(data.expires_in) || !Number.isFinite(data.resend_after)) {
-      throw new Error('未获取到验证信息，请重试');
+  saveSsoEmail: async (token: string, body: SsoEmailRequest): Promise<void> => {
+    const response = await fetch(API_BASE + '/auth/sso/email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) {
+      throw new AuthApiError(await readApiError(response, '邮箱保存失败，请稍后重试'), response.status);
     }
-    return data;
-  },
-
-  verifySsoEmail: async (token: string, body: SsoEmailRequest & { challenge_id: string; code: string }) => {
-    const data = await ssoEmailPost('verify', token, body);
-    if (data?.ok !== true) throw new Error('暂时无法确认验证结果，请重试');
+    const data = await response.json();
+    if (data?.ok !== true) throw new AuthApiError('未能保存邮箱，请重试', response.status);
   },
 
   getMe: async (token: string): Promise<MeResponse> => {
