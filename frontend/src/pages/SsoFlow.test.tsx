@@ -158,8 +158,7 @@ describe('SSO notification email', () => {
     const field = screen.getByLabelText('邮箱（选填）');
     expect(field).not.toBeRequired();
     expect(field).toHaveAttribute('type', 'email');
-    expect(field).toHaveAccessibleDescription(/他山欢迎邮件.*通知.*无需邮箱验证码/);
-    expect(screen.queryByText(/进入 Gaia 前需补填/) !== null).toBe(Boolean(email));
+    expect(field).toHaveAccessibleDescription('注册后您将收到一封欢迎邮件。');
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: user.username } });
     fireEvent.change(screen.getByLabelText('手机号'), { target: { value: user.phone } });
     fireEvent.change(screen.getByLabelText('验证码'), { target: { value: '012345' } });

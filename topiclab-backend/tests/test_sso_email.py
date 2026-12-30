@@ -15,6 +15,7 @@ from sqlalchemy import text
 from app.api import auth, sso
 from app.services import sso_service as service, sso_email as email
 from app.storage.database.postgres_client import init_auth_tables, get_db_session
+from app.services.sso_email import deliver as real_deliver
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def flow(monkeypatch):
     monkeypatch.setenv("SSO_MAIL_REQUIRED_ORIGINS", origin)
     monkeypatch.setenv("SSO_MAIL_CODE_SECRET", secrets.token_hex(32))
     delivered = []
-    monkeypatch.setattr(email, "deliver", lambda *args: delivered.append(args))
+    monkeypatch.setattr(email, "deliver", lambda *args, **kwargs: delivered.append(args))
     cfg = service.create_client("Gaia", origin)
     with get_db_session() as db:
         uid = db.execute(text("""INSERT INTO users(phone, password, username, handle, is_guest)
@@ -189,6 +190,7 @@ def test_smtp_ssl_only(monkeypatch, name, subject):
         assert wire["From"].addresses[0].display_name == name
         assert wire["From"].addresses[0].addr_spec == "notice@gaia.tashan.ac.cn"
         assert wire["Subject"] == subject and wire["To"] == "recipient@example.org"
+        assert not wire.is_multipart()
 
 
 @pytest.fixture
@@ -253,3 +255,34 @@ def test_registration_survives_unavailable_mail(flow, registration):
     with patch.object(email, "deliver", side_effect=smtplib.SMTPException("mail unavailable")):
         result = signup(email=flow[5])
     assert authorize(result).status_code == 200
+
+
+def test_welcome_has_plain_text_and_inline_branded_html(flow, registration, monkeypatch):
+    from app.services import welcome_mail
+
+    signup, authorize, _ = registration
+    # The flow fixture intercepts deliver. Exercise the full MIME path here,
+    # replacing only the final SMTP connection.
+    monkeypatch.setenv("SSO_MAIL_SENDER", "notice@gaia.tashan.ac.cn")
+    monkeypatch.setenv("SSO_MAIL_PASSWORD", "test-only")
+    monkeypatch.setattr(email, "deliver", real_deliver)
+    with patch.object(smtplib, "SMTP_SSL") as connection:
+        assert authorize(signup(email=flow[5])).status_code == 200
+        send = connection.return_value.__enter__.return_value.send_message
+        send.assert_called_once()
+        wire = BytesParser(policy=policy.default).parsebytes(send.call_args.args[0].as_bytes(policy=policy.SMTP))
+    assert wire["Subject"] == "欢迎来到他山" and wire["From"].addresses[0].display_name == "他山"
+    assert wire.get_content_type() == "multipart/alternative"
+    text_body = wire.get_body(("plain",)).get_content()
+    html_body = wire.get_body(("html",)).get_content()
+    for body in (text_body, html_body):
+        assert "他山科学智能社区" in body and welcome_mail.URL in body
+        assert "验证码" not in body and "挑战赛" not in body
+        assert flow[5] not in body
+    images = [part for part in wire.walk() if part.get_content_maintype() == "image"]
+    assert {p.get_content_type() for p in images} == {"image/png", "image/webp"}
+    for part in images:
+        assert part.get_content_disposition() == "inline"
+        assert "cid:" + part["Content-ID"][1:-1] in html_body
+        assert part.get_payload(decode=True)
+    assert 'src="https:' not in html_body and not list(wire.iter_attachments())

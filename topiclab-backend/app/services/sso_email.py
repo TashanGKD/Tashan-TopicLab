@@ -16,17 +16,11 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.storage.database.postgres_client import get_db_session
+from app.services import welcome_mail
 
 GAIA_ORIGIN = "https://gaia.tashan.ac.cn"
 GAIA_TITLE = "星语 · 盖亚太空望远镜科学发现 AI 挑战赛"
 logger = logging.getLogger(__name__)
-WELCOME_SUBJECT = "欢迎来到他山"
-WELCOME_BODY = (
-    "你好，欢迎来到他山！\n\n"
-    "很高兴在这里遇见你。愿你在他山找到感兴趣的问题，也遇到愿意一起探索的伙伴。\n\n"
-    "这封邮件只是来打个招呼，无需回复。若你没有填写这个邮箱，请忽略这封邮件。\n\n"
-    "他山团队"
-)
 
 
 def apply_schema(db):
@@ -90,7 +84,7 @@ def save_contact(uid, req):
     return address
 
 
-def deliver(address: str, name: str, subject: str, body: str):
+def deliver(address: str, name: str, subject: str, body: str, *, welcome_html: bool = False):
     sender = os.environ["SSO_MAIL_SENDER"]
     password = os.environ["SSO_MAIL_PASSWORD"]
     msg = EmailMessage()
@@ -100,6 +94,8 @@ def deliver(address: str, name: str, subject: str, body: str):
     msg["Date"] = formatdate(localtime=False)
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
     msg.set_content(body)
+    if welcome_html:
+        welcome_mail.add_html(msg)
     with smtplib.SMTP_SSL("smtpdm.aliyun.com", 465, timeout=8, context=ssl.create_default_context()) as smtp:
         smtp.login(sender, password)
         smtp.send_message(msg)
@@ -128,7 +124,7 @@ def welcome(uid: int, address: str):
             return
         status = "failed"
         try:
-            deliver(address, "他山", WELCOME_SUBJECT, WELCOME_BODY)
+            deliver(address, "他山", welcome_mail.SUBJECT, welcome_mail.TEXT, welcome_html=True)
             status = "accepted"
         finally:
             with get_db_session() as db:

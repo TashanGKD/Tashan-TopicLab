@@ -152,7 +152,6 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
 
   if (complete) return <UnifiedAuthComplete />;
 
-  const gaia = searchParams.get('sso_redirect') === 'https://gaia.tashan.ac.cn/auth/callback';
   const loginLinkTo = authPath('/login', searchParams, unified);
 
   return (
@@ -301,7 +300,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-serif focus:border-[var(--color-dark)] focus:outline-none"
               />
               <p id="register-email-hint" className="mt-1.5 text-xs leading-5 text-gray-500">
-                用于接收他山欢迎邮件和{gaia ? ' Gaia 赛事通知' : '账号通知'}，无需邮箱验证码。{gaia && '留空可注册，进入 Gaia 前需补填。'}
+                注册后您将收到一封欢迎邮件。
               </p>
             </div>
 

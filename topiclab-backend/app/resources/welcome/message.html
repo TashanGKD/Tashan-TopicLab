@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>$subject</title>
+<style>
+  @media only screen and (max-width:520px) {
+    .outer { padding: 12px 8px !important; }
+    .inset { padding-left: 23px !important; padding-right: 23px !important; }
+    .hero { padding-top: 25px !important; padding-bottom: 44px !important; }
+    .heading { font-size: 28px !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#edf3f5;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">$preview</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf3f5">
+<tr><td align="center" class="outer" style="padding:32px 12px;">
+<!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;border-radius:16px;overflow:hidden;font-family:'PingFang SC','Microsoft YaHei',Arial,sans-serif;color:#213d50;">
+<tr><td class="inset hero" align="left" valign="top" bgcolor="#f1f8f9" background="cid:$mountains" style="padding:34px 44px 60px;background-image:url('cid:$mountains');background-position:center bottom;background-size:cover;background-repeat:no-repeat;">
+  <img src="cid:$logo" width="138" height="29" alt="他山 Ta Shan" style="display:block;border:0;width:138px;height:29px;color:#165871;">
+  <h1 class="heading" style="margin:31px 0 6px;font-size:32px;line-height:1.4;letter-spacing:2px;font-family:'Songti SC',SimSun,serif;color:#113e59;">$subject</h1>
+  <p style="margin:0;font-size:15px;line-height:1.7;color:#25696f;">$tagline</p>
+</td></tr>
+<tr><td class="inset" align="left" style="padding:28px 44px 31px;font-size:16px;line-height:1.9;">
+  <p style="margin:0 0 12px;">您好！</p>
+  <p style="margin:0 0 16px;">$opening</p>
+  <p style="margin:0 0 24px;">$invitation</p>
+  <table role="presentation" border="0" cellspacing="0" cellpadding="0">
+    <tr><td align="center" bgcolor="#176879" style="border-radius:8px;mso-padding-alt:12px 24px;">
+      <a href="$url" style="display:inline-block;padding:12px 24px;color:#fff;text-decoration:none;font-weight:bold;font-size:15px;line-height:21px;">$cta</a>
+    </td></tr>
+  </table>
+  <p style="margin:24px 0 4px;">$closing</p>
+  <p style="margin:0;font-weight:bold;color:#145e69;">他山团队</p>
+</td></tr>
+<tr><td class="inset" style="padding:17px 44px 20px;border-top:1px solid #e2edef;color:#64798a;font-size:12px;line-height:1.8;">$footer</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body></html>
