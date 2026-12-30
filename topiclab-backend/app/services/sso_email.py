@@ -11,6 +11,7 @@ import ssl
 import time
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -84,21 +85,31 @@ def save_contact(uid, req):
     return address
 
 
-def deliver(address: str, name: str, subject: str, body: str, *, welcome_html: bool = False):
-    sender = os.environ["SSO_MAIL_SENDER"]
-    password = os.environ["SSO_MAIL_PASSWORD"]
+def deliver(address: str, kind: Literal["welcome", "gaia"], subject: str, body: str):
+    # The server chooses each identity. Never fall back to another domain.
+    if kind == "welcome":
+        prefix, name, expected = "SSO_MAIL", "他山", "welcome@auth.tashan.ac.cn"
+    elif kind == "gaia":
+        prefix, name, expected = "GAIA_MAIL", GAIA_TITLE, "notice@gaia.tashan.ac.cn"
+    else:
+        raise ValueError("Unknown mail kind")
+    sender = os.environ[f"{prefix}_SENDER"]
+    password = os.environ[f"{prefix}_PASSWORD"]
+    if sender != expected or not password:
+        raise ValueError("Invalid mail sender configuration")
+    recipient = normalize(address)
     msg = EmailMessage()
     msg["From"] = formataddr((name, sender))
-    msg["To"] = normalize(address)
+    msg["To"] = recipient
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=False)
     msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
     msg.set_content(body)
-    if welcome_html:
+    if kind == "welcome":
         welcome_mail.add_html(msg)
     with smtplib.SMTP_SSL("smtpdm.aliyun.com", 465, timeout=8, context=ssl.create_default_context()) as smtp:
         smtp.login(sender, password)
-        smtp.send_message(msg)
+        smtp.send_message(msg, from_addr=sender, to_addrs=[recipient])
 
 
 def _reserve_welcome(uid, address):
@@ -124,7 +135,7 @@ def welcome(uid: int, address: str):
             return
         status = "failed"
         try:
-            deliver(address, "他山", welcome_mail.SUBJECT, welcome_mail.TEXT, welcome_html=True)
+            deliver(address, "welcome", welcome_mail.SUBJECT, welcome_mail.TEXT)
             status = "accepted"
         finally:
             with get_db_session() as db:
@@ -146,5 +157,5 @@ def send_gaia_notice(uid: int, subject: str, content: str):
                                WHERE provider='topiclab' AND topiclab_user_id=:uid"""), {"uid": uid}).scalar():
             raise ValueError("该用户不是 Gaia 成员")
         address = normalize(_user(db, uid)["email"] or "")
-    deliver(address, GAIA_TITLE, f"【{GAIA_TITLE}】{subject.strip()}",
+    deliver(address, "gaia", f"【{GAIA_TITLE}】{subject.strip()}",
             f"{content.strip()}\n\n{GAIA_TITLE}\n{GAIA_ORIGIN}/")

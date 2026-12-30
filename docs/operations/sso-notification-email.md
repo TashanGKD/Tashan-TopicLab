@@ -12,7 +12,7 @@
 
 - 注册时填写邮箱或首次补填成功后，账号服务在响应返回后尝试发一封“欢迎来到他山”，发件人显示为“他山”。欢迎邮件提供纯文本和 HTML 两种正文。HTML 版将他山 Logo 和青山背景作为内嵌图片，社区入口指向 https://tashan.ac.cn/ 。欢迎邮件不含验证码、个人信息或赛事文案。已有邮箱不补发。账号和收件地址分别去重，最多每分钟 60 封，失败或限流不阻塞登录。记录表 `sso_welcome_mail` 中的 accepted 表示 SMTP 服务受理，无法据此判断用户已读或邮箱归属。
 - 后续由授权运营方选定赛事成员及内容，服务端内部函数 `send_gaia_notice(uid, subject, content)` 只向该他山账号当前登记的邮箱发信。它检查 Gaia 成员资格、账号使用策略和地址格式。发件人显示为“星语 · 盖亚太空望远镜科学发现 AI 挑战赛”，主题自动添加同名赛事前缀，正文附比赛名称和官网。无自动群发任务，无对外通用发信接口。批量操作前需另行确认收件范围、去重、退信及退订策略。
-- 两类邮件均通过 `notice@gaia.tashan.ac.cn` 发出。因未验证邮箱归属，不要在通知中附带个人敏感信息或登录凭据。
+- 欢迎邮件使用 `welcome@auth.tashan.ac.cn`，赛事通知使用 `notice@gaia.tashan.ac.cn`。两套 SMTP 账号分别认证，邮件头和信封发件人保持一致，配置缺失时不切换到另一个账号。因未验证邮箱归属，不要在通知中附带个人敏感信息或登录凭据。
 
 ## 发信和部署
 
@@ -21,10 +21,12 @@
 | 配置 | 内容 |
 | --- | --- |
 | SSO_MAIL_REQUIRED_ORIGINS | 生产仅填写 Gaia 的精确 HTTPS 来源，无尾斜杠。空值关闭补填 |
-| SSO_MAIL_SENDER | 已启用的触发邮件地址 |
-| SSO_MAIL_PASSWORD | 独立 SMTP 密码，使用 20 位随机大小写字母和数字 |
+| SSO_MAIL_SENDER | 他山欢迎信 `welcome@auth.tashan.ac.cn` |
+| SSO_MAIL_PASSWORD | 他山欢迎信独立 SMTP 密码 |
+| GAIA_MAIL_SENDER | 赛事通知 `notice@gaia.tashan.ac.cn` |
+| GAIA_MAIL_PASSWORD | Gaia 独立 SMTP 密码，不与他山共用 |
 | SSO_MAIL_CODE_SECRET | 沿用原配置名，用于欢迎邮件收件地址去重，至少 32 字节随机数的无填充 URL 安全 Base64 编码 |
 
-发布前运行 `python3 scripts/deploy/check-sso-mail.py` 并测试 SMTP 登录。认证专用和全量发布均加载 `scripts/deploy/sso-mail.yml`，只给账号后端附加配置，需要 Compose 2.24 或更高版本。手工重建账号服务时也要加载该覆盖文件。
+发布前运行 `python3 scripts/deploy/check-sso-mail.py` 并分别测试两个 SMTP 账号登录。回滚到单发件账号版本时，须同步恢复该版本的邮件配置备份并重建账号服务，保持去重密钥不变。认证专用和全量发布均加载 `scripts/deploy/sso-mail.yml`，只给账号后端附加配置，需要 Compose 2.24 或更高版本。手工重建账号服务时也要加载该覆盖文件。
 
 发布后核对镜像、服务就绪状态、唯一生效来源、未登录拒绝写入和浏览器跳转。停用补填时清空 SSO_MAIL_REQUIRED_ORIGINS 并重建账号服务。回滚保留新增记录表。旧版邮箱验证码接口已移除，历史验证表不再参与登录。

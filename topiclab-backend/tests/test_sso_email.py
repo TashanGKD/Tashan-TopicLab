@@ -30,7 +30,7 @@ def flow(monkeypatch):
     monkeypatch.setenv("SSO_MAIL_REQUIRED_ORIGINS", origin)
     monkeypatch.setenv("SSO_MAIL_CODE_SECRET", secrets.token_hex(32))
     delivered = []
-    monkeypatch.setattr(email, "deliver", lambda *args, **kwargs: delivered.append(args))
+    monkeypatch.setattr(email, "deliver", lambda *args: delivered.append(args))
     cfg = service.create_client("Gaia", origin)
     with get_db_session() as db:
         uid = db.execute(text("""INSERT INTO users(phone, password, username, handle, is_guest)
@@ -58,8 +58,8 @@ def test_save_authorize_and_exchange_without_otp(flow):
     assert not letters
     assert post("email", email=address.replace("example.org", "EXAMPLE.ORG")).json() == {"ok": True}
     assert len(letters) == 1
-    dest, name, subject, content = letters[0]
-    assert (dest, name, subject) == (address, "他山", "欢迎来到他山")
+    dest, kind, subject, content = letters[0]
+    assert (dest, kind, subject) == (address, "welcome", "欢迎来到他山")
     assert "他山" in content and "验证码" not in content and "挑战赛" not in content
     assert post("email").status_code == 409
     assert post("email", profile_version=2, email="other@example.org").status_code == 409
@@ -167,30 +167,60 @@ def test_separate_competition_content_and_member_scope(flow):
         with pytest.raises(ValueError):
             email.send_gaia_notice(uid, "比赛\nBcc:other@example.org", "请查看新的赛程。")
         email.send_gaia_notice(uid, "赛程更新", "请查看新的赛程。")
-    dest, name, subject, content = letters[0]
-    assert dest == address and name == email.GAIA_TITLE
+    dest, kind, subject, content = letters[0]
+    assert dest == address and kind == "gaia"
+    name = email.GAIA_TITLE
     assert subject == f"【{name}】赛程更新" and "请查看新的赛程。" in content and name in content
 
 
-@pytest.mark.parametrize("name,subject", [
-    ("他山", "欢迎来到他山"),
-    (email.GAIA_TITLE, f"【{email.GAIA_TITLE}】赛程更新"),
+@pytest.fixture
+def sender_config(monkeypatch):
+    monkeypatch.setenv("SSO_MAIL_SENDER", "welcome@auth.tashan.ac.cn")
+    monkeypatch.setenv("SSO_MAIL_PASSWORD", "test-welcome")
+    monkeypatch.setenv("GAIA_MAIL_SENDER", "notice@gaia.tashan.ac.cn")
+    monkeypatch.setenv("GAIA_MAIL_PASSWORD", "test-gaia")
+
+
+def assert_delivery(connection, sender, password, name, recipient):
+    assert connection.call_args.args == ("smtpdm.aliyun.com", 465)
+    assert connection.call_args.kwargs["context"].check_hostname
+    smtp = connection.return_value.__enter__.return_value
+    smtp.login.assert_called_once_with(sender, password)
+    smtp.send_message.assert_called_once()
+    assert smtp.send_message.call_args.kwargs == {"from_addr": sender, "to_addrs": [recipient]}
+    msg = smtp.send_message.call_args.args[0]
+    wire = BytesParser(policy=policy.default).parsebytes(msg.as_bytes(policy=policy.SMTP))
+    assert wire["From"].addresses[0].display_name == name
+    assert wire["From"].addresses[0].addr_spec == sender
+    assert wire["To"] == recipient
+    assert wire["Message-ID"].endswith("@" + sender.split("@")[1] + ">")
+    return wire
+
+
+def test_gaia_notice_uses_own_envelope_and_credentials(sender_config):
+    with patch.object(email, "get_db_session") as sessions, patch.object(
+            service, "_user", return_value={"email": "recipient@example.org"}), patch.object(
+            smtplib, "SMTP_SSL") as smtp:
+        sessions.return_value.__enter__.return_value.execute.return_value.scalar.return_value = 1
+        email.send_gaia_notice(1, "赛程更新", "请查看新的赛程。")
+    wire = assert_delivery(smtp, "notice@gaia.tashan.ac.cn", "test-gaia", email.GAIA_TITLE, "recipient@example.org")
+    assert wire["Subject"] == f"【{email.GAIA_TITLE}】赛程更新"
+    assert not wire.is_multipart() and "请查看新的赛程。" in wire.get_content()
+
+
+@pytest.mark.parametrize("kind,prefix,wrong", [
+    ("welcome", "SSO_MAIL", "notice@gaia.tashan.ac.cn"),
+    ("gaia", "GAIA_MAIL", "welcome@auth.tashan.ac.cn"),
 ])
-def test_smtp_ssl_only(monkeypatch, name, subject):
-    monkeypatch.setenv("SSO_MAIL_SENDER","notice@gaia.tashan.ac.cn")
-    monkeypatch.setenv("SSO_MAIL_PASSWORD","not-secret")
-    with patch.object(smtplib,"SMTP_SSL") as connection:
-        email.deliver("recipient@example.org", name, subject, "你好")
-        assert connection.call_args.args == ("smtpdm.aliyun.com",465)
-        assert connection.call_args.kwargs["context"].check_hostname
-        smtp = connection.return_value.__enter__.return_value
-        smtp.login.assert_called_once()
-        msg = smtp.send_message.call_args.args[0]
-        wire = BytesParser(policy=policy.default).parsebytes(msg.as_bytes(policy=policy.SMTP))
-        assert wire["From"].addresses[0].display_name == name
-        assert wire["From"].addresses[0].addr_spec == "notice@gaia.tashan.ac.cn"
-        assert wire["Subject"] == subject and wire["To"] == "recipient@example.org"
-        assert not wire.is_multipart()
+def test_no_sender_fallback(sender_config, monkeypatch, kind, prefix, wrong):
+    with patch.object(smtplib, "SMTP_SSL") as smtp:
+        monkeypatch.setenv(prefix + "_SENDER", wrong)
+        with pytest.raises(ValueError):
+            email.deliver("recipient@example.org", kind, "test", "body")
+        monkeypatch.delenv(prefix + "_PASSWORD")
+        with pytest.raises(KeyError):
+            email.deliver("recipient@example.org", kind, "test", "body")
+        smtp.assert_not_called()
 
 
 @pytest.fixture
@@ -233,7 +263,7 @@ def test_optional_registration_contact_and_direct_gaia_return(flow, registration
     assert user["user"]["profile"]["email"] == address
     assert signup(email="other@example.org").status_code == 400
     assert authorize(result).status_code == 200
-    assert len(letters) == 1 and letters[0][:3] == (address, "他山", "欢迎来到他山")
+    assert len(letters) == 1 and letters[0][:3] == (address, "welcome", "欢迎来到他山")
 
 
 @pytest.mark.parametrize("extras", [{}, {"email": None}, {"email": "   "}])
@@ -257,20 +287,16 @@ def test_registration_survives_unavailable_mail(flow, registration):
     assert authorize(result).status_code == 200
 
 
-def test_welcome_has_plain_text_and_inline_branded_html(flow, registration, monkeypatch):
+def test_welcome_has_plain_text_and_inline_branded_html(flow, registration, monkeypatch, sender_config):
     from app.services import welcome_mail
 
     signup, authorize, _ = registration
     # The flow fixture intercepts deliver. Exercise the full MIME path here,
     # replacing only the final SMTP connection.
-    monkeypatch.setenv("SSO_MAIL_SENDER", "notice@gaia.tashan.ac.cn")
-    monkeypatch.setenv("SSO_MAIL_PASSWORD", "test-only")
     monkeypatch.setattr(email, "deliver", real_deliver)
     with patch.object(smtplib, "SMTP_SSL") as connection:
         assert authorize(signup(email=flow[5])).status_code == 200
-        send = connection.return_value.__enter__.return_value.send_message
-        send.assert_called_once()
-        wire = BytesParser(policy=policy.default).parsebytes(send.call_args.args[0].as_bytes(policy=policy.SMTP))
+        wire = assert_delivery(connection, "welcome@auth.tashan.ac.cn", "test-welcome", "他山", flow[5])
     assert wire["Subject"] == "欢迎来到他山" and wire["From"].addresses[0].display_name == "他山"
     assert wire.get_content_type() == "multipart/alternative"
     text_body = wire.get_body(("plain",)).get_content()

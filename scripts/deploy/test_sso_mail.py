@@ -17,12 +17,21 @@ class MailEnvironmentTests(unittest.TestCase):
             path.chmod(0o600)
             check(path)
             settings = (origins + "https://test.example.org\n"
-                        "SSO_MAIL_SENDER=sender@example.org\n"
+                        "SSO_MAIL_SENDER=welcome@auth.tashan.ac.cn\n"
                         "SSO_MAIL_PASSWORD=Example000123\n")
             path.write_text(settings)
             with self.assertRaises(SystemExit):
                 check(path)
-            path.write_text(settings + "SSO_MAIL_CODE_SECRET=" + "x" * 48)
+            single = settings + "SSO_MAIL_CODE_SECRET=" + "x" * 48 + "\n"
+            both = single + "GAIA_MAIL_SENDER=notice@gaia.tashan.ac.cn\nGAIA_MAIL_PASSWORD=Other00012ABC\n"
+            for invalid in (single, both.replace("notice@gaia", "notice@auth"),
+                            both.replace("welcome@auth", "welcome@gaia"),
+                            both.replace("Other00012ABC", "Example000123"),
+                            single.replace("https://test.example.org", "")):
+                path.write_text(invalid)
+                with self.assertRaises(SystemExit):
+                    check(path)
+            path.write_text(both)
             check(path)
             path.chmod(0o644)
             with self.assertRaises(SystemExit):
