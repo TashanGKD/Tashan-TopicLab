@@ -17,6 +17,7 @@ from sqlalchemy import text, inspect
 from sqlalchemy.exc import IntegrityError
 
 from app.storage.database.postgres_client import get_db_session
+from app.services import sso_email
 
 CODE_TTL = 120
 SESSION_TTL = 8 * 3600
@@ -71,6 +72,7 @@ def apply_schema(session):
     ]
     for statement in statements:
         session.execute(text(statement))
+    sso_email.apply_schema(session)
     existing={column['name'] for column in inspect(session.connection()).get_columns('user_profiles')}
     for name,length in EXTENDED_PROFILE_FIELDS.items():
         if name not in existing:
@@ -210,6 +212,7 @@ def authorize(user_id: int, client_id: str, redirect_uri: str, code_challenge: s
         if redirect_uri != c['redirect_uri']:
             raise HTTPException(400, '回调地址不属于该网站')
         u = _user(db, user_id)
+        sso_email.require_contact(db, c, u)
         code = secrets.token_urlsafe(32)
         db.execute(text('DELETE FROM sso_codes_v2 WHERE expires_at<:now'), {'now': now})
         db.execute(text('DELETE FROM sso_sessions_v2 WHERE expires_at<:now'), {'now': now})
@@ -238,6 +241,7 @@ def exchange(client_id: str, client_secret: str, code: str, redirect_uri: str, v
         u = _user(db, record['user_id'])
         if u['version'] != record['user_version']:
             raise HTTPException(400, '登录请求已撤销，请重新登录')
+        sso_email.require_contact(db, c, u)
         token = secrets.token_urlsafe(32)
         db.execute(text('''INSERT INTO sso_sessions_v2
           (token_hash,client_id,client_version,user_id,user_version,expires_at)
@@ -257,6 +261,8 @@ def _session_user(db, client_id, client_secret, token):
     u = _user(db, record['user_id'])
     if u['version'] != record['user_version']:
         raise HTTPException(401, '统一认证会话已撤销')
+    if sso_email.required(c) and not sso_email.verified(db, u):
+        raise HTTPException(401, '请重新登录并验证邮箱')
     return u, record
 
 

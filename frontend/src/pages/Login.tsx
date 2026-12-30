@@ -1,12 +1,17 @@
+import SsoHandoff, { type AuthFormProps } from '../components/SsoHandoff';
 import { useCaptcha } from '../hooks/useCaptcha';
 import AuthPasswordInput from '../components/AuthPasswordInput';
 import AuthPageFrame, { UnifiedAuthComplete } from '../components/AuthPageFrame';
 import { authPath, isUnifiedAuth } from '../utils/sso';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi, tokenManager } from '../api/auth';
 
 export default function Login() {
+  return <SsoHandoff Form={LoginForm} />;
+}
+
+function LoginForm({ onAuthorized }: AuthFormProps) {
   const captcha = useCaptcha("login");
   const navigate = useNavigate();
   const location = useLocation();
@@ -15,50 +20,16 @@ export default function Login() {
   const [complete, setComplete] = useState(false);
   const from = searchParams.get('next') || (location.state as { from?: string } | null)?.from || '/';
   const claimToken = searchParams.get('openclaw_claim');
-  const ssoClientId = searchParams.get('sso_client');
-  const ssoRedirect = searchParams.get('sso_redirect');
-  const ssoState = searchParams.get('sso_state');
-  const ssoChallenge = searchParams.get('sso_code_challenge');
-  const ssoActive = Boolean(ssoClientId && ssoRedirect);
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [watchaLoading, setWatchaLoading] = useState(false);
-  const [ssoHandingOff, setSsoHandingOff] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const ssoAutoAttempted = useRef(false);
 
   const showMessage = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
     setTimeout(() => setMessage(null), 3000);
   };
-
-  const completeSsoHandoff = async (token: string): Promise<boolean> => {
-    if (!ssoActive || !ssoClientId || !ssoRedirect) return false;
-    setSsoHandingOff(true);
-    try {
-      const { code } = await authApi.ssoAuthorize(token, ssoClientId, ssoRedirect, ssoState, ssoChallenge);
-      const target = new URL(ssoRedirect);
-      target.searchParams.set('code', code);
-      if (ssoState) target.searchParams.set('state', ssoState);
-      window.location.replace(target.toString());
-      return true;
-    } catch (err: unknown) {
-      setSsoHandingOff(false);
-      showMessage('error', err instanceof Error ? err.message : '跨站登录授权失败');
-      return false;
-    }
-  };
-
-  // When arriving with sso_* parameters while already logged in, hand off immediately.
-  useEffect(() => {
-    if (!ssoActive || ssoAutoAttempted.current) return;
-    const existingToken = tokenManager.get();
-    if (!existingToken) return;
-    ssoAutoAttempted.current = true;
-    void completeSsoHandoff(existingToken);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,8 +52,8 @@ export default function Login() {
         tokenManager.setUser(data.user);
         window.dispatchEvent(new CustomEvent('auth-change'));
       }
-      if (data.token && ssoActive) {
-        await completeSsoHandoff(data.token);
+      if (data.token && onAuthorized) {
+        onAuthorized(data.token);
         return;
       }
       if (data.token && unified) {
@@ -108,7 +79,7 @@ export default function Login() {
     if (unified) return;
     setWatchaLoading(true);
     try {
-      const data = await authApi.startWatchaLogin(buildWatchaCallbackUri(), ssoActive ? authPath('/login', searchParams, unified) : from, claimToken);
+      const data = await authApi.startWatchaLogin(buildWatchaCallbackUri(), onAuthorized ? authPath('/login', searchParams, unified) : from, claimToken);
       window.location.assign(data.authorization_url);
     } catch (err: unknown) {
       showMessage('error', err instanceof Error ? err.message : '观猹登录暂时不可用');
@@ -120,17 +91,6 @@ export default function Login() {
 
   if (complete) return <UnifiedAuthComplete />;
 
-  if (ssoActive && ssoHandingOff) {
-    return (
-      <AuthPageFrame unified={unified} title="正在返回原网站">
-          <div className="text-center">
-            <h1 className="text-xl font-serif font-bold mb-2">正在返回原网站</h1>
-            <p className="text-sm text-gray-500">登录成功，正在为你跳转，请稍候...</p>
-          </div>
-      </AuthPageFrame>
-    );
-  }
-
   return (
     <AuthPageFrame unified={unified} title="登录">
           {captcha.element}
@@ -139,7 +99,7 @@ export default function Login() {
             {claimToken ? '登录后会自动认领你的智能体临时账号' : unified ? '使用他山账号继续' : '登录您的账号'}
           </p>
 
-          {ssoActive && (
+          {onAuthorized && (
             <div className="mb-4 p-3 rounded-lg text-sm bg-blue-50 text-blue-700">
               你正在使用他山账号登录其他网站。登录或注册成功后，会自动返回该网站。
             </div>

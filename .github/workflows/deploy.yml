@@ -121,7 +121,8 @@ jobs:
 
             # Ignore inherited COMPOSE_FILE values and stale Compose overrides;
             # always operate on the versioned stack.
-            export COMPOSE_FILE="$REPO_DIR/docker-compose.yml"
+            python3 scripts/deploy/check-sso-mail.py
+            export COMPOSE_FILE="$REPO_DIR/docker-compose.yml:$REPO_DIR/scripts/deploy/sso-mail.yml"
             COMPOSE_ENV_FILE="$REPO_DIR/.env"
             DEPLOY_CHILD_PID=""
             cleanup_deploy() {

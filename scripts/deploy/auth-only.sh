@@ -17,6 +17,8 @@ git diff --exit-code "$old" "$revision" -- docker-compose.yml topiclab-backend/p
 [[ -z "$(git diff --name-only --ignore-submodules)" ]]
 backup="/var/backups/tashan-auth/$revision"
 mkdir -p "$backup"
+git show "$revision:scripts/deploy/sso-mail.yml" > "$backup/sso-mail.yml"
+git show "$revision:scripts/deploy/check-sso-mail.py" | python3 -
 printf '%s\n' "$old" > "$backup/previous-revision"
 for service in topiclab-backend frontend; do
   id=$(docker inspect -f '{{.Image}}' "tashan-topiclab-$service-1")
@@ -51,7 +53,7 @@ services:
   frontend:
     image: tashan-topiclab-frontend:auth-$revision
 YAML
-compose=(docker compose -p tashan-topiclab --env-file "$repo/.env" -f "$repo/docker-compose.yml")
+compose=(docker compose -p tashan-topiclab --env-file "$repo/.env" -f "$repo/docker-compose.yml" -f "$backup/sso-mail.yml")
 rollback() {
   echo 'Deployment failed; restoring previous application images.'
   "${compose[@]}" -f "$backup/rollback.yml" up -d --no-deps --no-build topiclab-backend frontend

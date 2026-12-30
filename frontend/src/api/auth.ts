@@ -82,11 +82,51 @@ export interface OpenClawKeyInfo {
 export class AuthApiError extends Error {
   status: number
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, readonly retryAfter?: number) {
     super(message)
     this.name = 'AuthApiError'
     this.status = status
   }
+}
+
+export interface SsoEmailProfile {
+  email: string;
+  profile_version: number;
+}
+
+export class SsoEmailRequired extends AuthApiError {
+  constructor(readonly profile: SsoEmailProfile) {
+    super('请验证通知邮箱', 428);
+  }
+}
+
+interface SsoEmailRequest extends SsoEmailProfile {
+  client_id: string;
+  redirect_uri: string;
+  state: string | null;
+  code_challenge: string | null;
+  code_challenge_method: 'S256';
+}
+
+export interface SsoEmailChallenge {
+  challenge_id: string;
+  expires_in: number;
+  resend_after: number;
+}
+
+async function ssoEmailPost(action: 'send' | 'verify', token: string, body: SsoEmailRequest) {
+  const response = await fetch(API_BASE + '/auth/sso/email/' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) {
+    const retry = Number(response.headers.get('Retry-After'));
+    throw new AuthApiError(await readApiError(response, '邮箱验证暂不可用，请稍后重试'), response.status,
+      Number.isInteger(retry) && retry > 0 ? retry : undefined);
+  }
+  return response.json();
 }
 
 function isInvalidAuthStatus(status: number) {
@@ -183,10 +223,31 @@ export const authApi = {
       },
       body: JSON.stringify({ client_id: clientId, redirect_uri: redirectUri, state, code_challenge: challenge, code_challenge_method: 'S256' }),
     });
+    if (res.status === 428) {
+      const { detail } = await res.json();
+      if (detail?.code === 'EMAIL_VERIFICATION_REQUIRED' && Number.isSafeInteger(detail.profile_version)
+          && detail.profile_version > 0 && typeof detail.email === 'string') {
+        throw new SsoEmailRequired({ email: detail.email, profile_version: detail.profile_version });
+      }
+      throw new AuthApiError('无法确认邮箱状态，请重试', 428);
+    }
     if (!res.ok) {
-      throw new Error(await readApiError(res, '跨站登录授权失败'));
+      throw new AuthApiError(await readApiError(res, '跨站登录授权失败'), res.status);
     }
     return res.json();
+  },
+
+  sendSsoEmail: async (token: string, body: SsoEmailRequest): Promise<SsoEmailChallenge> => {
+    const data = await ssoEmailPost('send', token, body);
+    if (!data?.challenge_id || !Number.isFinite(data.expires_in) || !Number.isFinite(data.resend_after)) {
+      throw new Error('未获取到验证信息，请重试');
+    }
+    return data;
+  },
+
+  verifySsoEmail: async (token: string, body: SsoEmailRequest & { challenge_id: string; code: string }) => {
+    const data = await ssoEmailPost('verify', token, body);
+    if (data?.ok !== true) throw new Error('暂时无法确认验证结果，请重试');
   },
 
   getMe: async (token: string): Promise<MeResponse> => {

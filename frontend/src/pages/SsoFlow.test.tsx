@@ -127,3 +127,119 @@ describe('SSO navigation',()=>{
     expect(value.apiBase).toBe(new URL('/api',window.location.origin).href);
   });
 });
+
+describe('SSO notification email', () => {
+  const authorization = {
+    client_id: params.get('sso_client'), redirect_uri: params.get('sso_redirect'),
+    state: params.get('sso_state'), code_challenge: params.get('sso_code_challenge'), code_challenge_method: 'S256',
+  };
+  const user = { id: 1, phone: '13800000000', username: 'Test', created_at: '' };
+  const required = (email = '', profile_version = 1) =>
+    Response.json({ detail: { code: 'EMAIL_VERIFICATION_REQUIRED', email, profile_version } }, { status: 428 });
+  const sent = () => Response.json({ challenge_id: 'challenge-1', resend_after: 60, expires_in: 600 });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['login', 'register'])('uses the new %s session without repeating credentials or sending automatically', async entry => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(required());
+    vi.stubGlobal('fetch', fetchMock);
+    const login = vi.spyOn(authApi, 'login').mockResolvedValue({ message: '', token: 'fresh-token', user });
+    const register = vi.spyOn(authApi, 'register').mockResolvedValue({ message: '', token: 'fresh-token', user });
+    vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({ registration_requires_sms: false, skip_sms_until: null });
+    const registering = entry === 'register';
+    render(<MemoryRouter initialEntries={['/sso/' + entry + '?' + params]}>{registering ? <Register /> : <Login />}</MemoryRouter>);
+    const submit = await screen.findByRole('button', { name: registering ? '注册' : '登录' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('手机号'), { target: { value: user.phone } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'test-password' } });
+    if (registering) {
+      fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'Test' } });
+      fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'test-password' } });
+    }
+    fireEvent.click(submit);
+    expect(await screen.findByLabelText('邮箱地址')).toHaveValue('');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer fresh-token');
+    expect(registering ? register : login).toHaveBeenCalledOnce();
+    expect(screen.queryByLabelText('密码')).toBeNull();
+  });
+
+  it('resumes registration, binds the challenge to SSO state and retries just the handoff', async () => {
+    localStorage.setItem('auth_token', 'existing-token');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(required('saved@example.org', 7))
+      .mockResolvedValueOnce(sent())
+      .mockResolvedValueOnce(Response.json({ detail: '请核对验证码' }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ detail: '授权服务忙' }, { status: 503 }))
+      .mockResolvedValueOnce(required('updated@example.org', 8));
+    vi.stubGlobal('fetch', fetchMock);
+    const gaia = new URLSearchParams(params);
+    gaia.set('sso_redirect', 'https://gaia.tashan.ac.cn/auth/callback');
+    const gaiaAuthorization = { ...authorization, redirect_uri: gaia.get('sso_redirect') };
+    render(<MemoryRouter initialEntries={['/sso/register?' + gaia]}><Register /></MemoryRouter>);
+    const email = await screen.findByLabelText('邮箱地址');
+    expect(email).toHaveValue('saved@example.org');
+    expect(authApi.getCaptchaConfig).not.toHaveBeenCalled();
+    fireEvent.change(email, { target: { value: 'new@example.org' } });
+    fireEvent.click(screen.getByText('发送邮箱验证码'));
+    const code = await screen.findByLabelText('邮箱验证码');
+    expect(screen.getByText(/秒后可重新发送/)).toBeDisabled();
+    fireEvent.change(code, { target: { value: '001023' } });
+    fireEvent.click(screen.getByText('验证并继续'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('请核对验证码');
+    fireEvent.change(code, { target: { value: '000123' } });
+    fireEvent.click(screen.getByText('验证并继续'));
+    expect(await screen.findByText('授权服务忙')).toBeTruthy();
+    fireEvent.click(screen.getByText('重新授权'));
+    expect(await screen.findByLabelText('邮箱地址')).toHaveValue('updated@example.org');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+      ['authorize','email/send','email/verify','email/verify','authorize','authorize'].map(path => '/api/auth/sso/' + path),
+    );
+    const expected = { ...gaiaAuthorization, email: 'new@example.org', profile_version: 7 };
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(expected);
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ ...expected, code: '000123', challenge_id: 'challenge-1' });
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual(gaiaAuthorization);
+    for (const [, options] of fetchMock.mock.calls) {
+      expect(options.method).toBe('POST');
+      expect(options.headers.Authorization).toBe('Bearer existing-token');
+    }
+  });
+
+  it('honors the mail service cooldown even after a delivery error', async () => {
+    localStorage.setItem('auth_token', 'prior-session');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(required('prior@example.org', 4))
+      .mockResolvedValueOnce(Response.json({ detail: '本次验证码发送失败' },
+        { status: 503, headers: { 'Retry-After': '60' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MemoryRouter initialEntries={['/sso/login?' + params]}><Login /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('发送邮箱验证码'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('本次验证码发送失败');
+    expect(screen.getByText(/秒后可重新发送/)).toBeDisabled();
+    expect(screen.queryByLabelText('邮箱验证码')).toBeNull();
+  });
+
+  it('keeps registration available for other sites with an existing token', async () => {
+    localStorage.setItem('auth_token', 'prior-session');
+    const authorize = vi.spyOn(authApi, 'ssoAuthorize');
+    vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({ registration_requires_sms: false, skip_sms_until: null });
+    render(<MemoryRouter initialEntries={['/sso/register?' + params]}><Register /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: '注册' })).toBeTruthy();
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it('refreshes once on a version conflict and asks for explicit confirmation', async () => {
+    localStorage.setItem('auth_token', 'prior-session');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(required('prior@example.org', 4))
+      .mockResolvedValueOnce(Response.json({ detail: '资料已更新' }, { status: 409 }))
+      .mockResolvedValueOnce(required('latest@example.org', 5));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MemoryRouter initialEntries={['/sso/login?' + params]}><Login /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('发送邮箱验证码'));
+    expect(await screen.findByText(/请核对最新邮箱/)).toBeTruthy();
+    expect(screen.getByLabelText('邮箱地址')).toHaveValue('latest@example.org');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});

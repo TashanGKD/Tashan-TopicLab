@@ -384,6 +384,7 @@ jobs:
             tests/test_profile_hub_review_fixes.py
             tests/test_community_profile_hub.py
             tests/test_sso_v2.py
+            tests/test_sso_email.py
           )
           DATABASE_URL=sqlite:///profile-hub-ci.sqlite uv run --frozen --group dev python -m pytest -q "${tests[@]}"
           DATABASE_URL=postgresql+psycopg2://profile_hub_test:profile_hub_test@127.0.0.1:5432/profile_hub_test \

@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import get_current_user
 from app.api.admin import require_admin_panel
-from app.services import sso_service as service
+from app.services import sso_service as service, sso_email
 
 
 def no_store(response: Response):
@@ -47,6 +47,17 @@ class AuthorizeRequest(BaseModel):
     state: str = Field(min_length=32, max_length=256)
     code_challenge: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
     code_challenge_method: Literal['S256']
+
+
+class EmailRequest(AuthorizeRequest):
+    model_config = ConfigDict(extra='forbid')
+    email: str = Field(min_length=3, max_length=180)
+    profile_version: int = Field(ge=1, le=9007199254740990, strict=True)
+
+
+class VerifyEmailRequest(EmailRequest):
+    challenge_id: str = Field(pattern=r'^[a-f0-9]{48}$')
+    code: str = Field(pattern=r'^[0-9]{6}$')
 
 
 class ClientCredentials(BaseModel):
@@ -119,6 +130,20 @@ async def authorize(req: AuthorizeRequest, user=Depends(get_current_user)):
     if user.get('auth_type') != 'jwt':
         raise HTTPException(403, '请使用用户账号登录')
     return await run_in_threadpool(service.authorize, int(user['sub']), req.client_id, req.redirect_uri, req.code_challenge)
+
+
+@router.post('/sso/email/send')
+async def send_email_code(req: EmailRequest, user=Depends(get_current_user)):
+    if user.get('auth_type') != 'jwt':
+        raise HTTPException(403, '请使用用户账号登录')
+    return await run_in_threadpool(sso_email.send_code, int(user['sub']), req)
+
+
+@router.post('/sso/email/verify')
+async def verify_email(req: VerifyEmailRequest, user=Depends(get_current_user)):
+    if user.get('auth_type') != 'jwt':
+        raise HTTPException(403, '请使用用户账号登录')
+    return await run_in_threadpool(sso_email.verify_code, int(user['sub']), req)
 
 
 @router.post('/sso/token')

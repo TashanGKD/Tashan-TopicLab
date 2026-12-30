@@ -269,10 +269,23 @@ def test_deploy_uses_domestic_mirrors_without_build_proxy():
     assert "prepare_docker_build_env.py" not in deploy_source
     assert 'docker compose --parallel 1 --env-file "$COMPOSE_ENV_FILE" build' in deploy_source
     assert "trap cleanup_deploy EXIT" in deploy_source
-    assert 'export COMPOSE_FILE="$REPO_DIR/docker-compose.yml"' in deploy_source
+    assert 'export COMPOSE_FILE="$REPO_DIR/docker-compose.yml:$REPO_DIR/scripts/deploy/sso-mail.yml"' in deploy_source
     assert 'config --services)' in deploy_source
     assert "Versioned Compose stack is missing" in deploy_source
     assert "Obsolete bundled WorldWeave service" in deploy_source
+
+
+def test_only_account_backend_receives_the_optional_mail_env():
+    import yaml
+
+    directory = PROJECT_ROOT.parent / "scripts" / "deploy"
+    overlay = yaml.safe_load((directory / "sso-mail.yml").read_text(encoding="utf-8"))
+    assert overlay == {"services": {"topiclab-backend": {
+        "env_file": [{"path": "/etc/tashan/sso-mail.env", "required": False}]
+    }}}
+    auth_deploy = (directory / "auth-only.sh").read_text(encoding="utf-8")
+    assert 'git show "$revision:scripts/deploy/sso-mail.yml"' in auth_deploy
+    assert '-f "$repo/docker-compose.yml" -f "$backup/sso-mail.yml"' in auth_deploy
 
 
 def test_resonnet_docker_build_accepts_package_index_overrides():

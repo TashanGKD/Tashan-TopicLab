@@ -1,0 +1,6 @@
+# Keep SMTP secrets out of the shared .env and of all sibling services.
+services:
+  topiclab-backend:
+    env_file:
+      - path: /etc/tashan/sso-mail.env
+        required: false
