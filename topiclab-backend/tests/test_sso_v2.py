@@ -62,7 +62,9 @@ def test_callback_pkce_single_use_and_minimal_identity(setup):
 
 def test_api_requires_pkce_and_human_jwt(setup):
     client,h,c,uid=setup
-    user={'Authorization':'Bearer '+auth.create_jwt_token(uid,'test')}
+    with get_db_session() as db:
+        phone = db.execute(text('SELECT phone FROM users WHERE id=:uid'), {'uid': uid}).scalar_one()
+    user={'Authorization':'Bearer '+auth.create_jwt_token(uid,phone)}
     payload=dict(client_id=c['client_id'],redirect_uri=c['redirect_uri'],state='x'*43)
     assert client.post('/auth/sso/authorize',headers=user,json=payload).status_code==422
     payload.update(code_challenge=svc.challenge('a'*43),code_challenge_method='S256')

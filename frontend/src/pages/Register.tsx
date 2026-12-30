@@ -138,6 +138,10 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
         return;
       }
       if (data.token && unified) {
+        if (from === '/sso/account') {
+          navigate('/sso/account', { replace: true });
+          return;
+        }
         setComplete(true);
         return;
       }

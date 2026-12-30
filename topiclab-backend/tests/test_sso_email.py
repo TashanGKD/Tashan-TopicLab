@@ -32,11 +32,12 @@ def flow(monkeypatch):
     delivered = []
     monkeypatch.setattr(email, "deliver", lambda *args: delivered.append(args))
     cfg = service.create_client("Gaia", origin)
+    phone = secrets.token_hex(10)
     with get_db_session() as db:
         uid = db.execute(text("""INSERT INTO users(phone, password, username, handle, is_guest)
                          VALUES (:id,'test','Test',:id,false) RETURNING id"""),
-                         {"id": secrets.token_hex(10)}).scalar_one()
-    headers = {"Authorization": "Bearer " + auth.create_jwt_token(uid, "test")}
+                         {"id": phone}).scalar_one()
+    headers = {"Authorization": "Bearer " + auth.create_jwt_token(uid, phone)}
     verifier = secrets.token_urlsafe(32)
     auth_body = dict(client_id=cfg["client_id"], redirect_uri=cfg["redirect_uri"],
                      state=secrets.token_urlsafe(32), code_challenge=service.challenge(verifier),

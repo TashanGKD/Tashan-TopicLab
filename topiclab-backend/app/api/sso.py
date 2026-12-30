@@ -8,6 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from app.api import auth
+from app.services import account_center, account_phone
 from app.api.auth import get_current_user
 from app.api.admin import require_admin_panel
 from app.services import sso_service as service, sso_email
@@ -194,3 +196,68 @@ async def update_user(user_id: int, req: Enabled):
 @admin_router.get('/users')
 async def users(q: str = Query(min_length=1, max_length=100)):
     return {'users': await run_in_threadpool(service.search_users, q)}
+
+
+# Self-service endpoints are inside the no-store, body-redacted SSO namespace.
+class AccountEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1, le=9007199254740990, strict=True)
+    field: Literal["username", "email"]
+    value: str = Field(min_length=1, max_length=180)
+
+
+class PhoneCodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(pattern=r"^1[3-9][0-9]{9}$")
+    password: str = Field(min_length=1, max_length=256)
+    captcha_verify_param: str | None = Field(default=None, max_length=32768)
+
+
+class PhoneChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(pattern=r"^1[3-9][0-9]{9}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    expected_version: int = Field(ge=1, le=9007199254740990, strict=True)
+
+
+class ConnectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=64)
+    linked: bool = Field(strict=True)
+
+
+def account_user(credentials=Depends(auth.security)) -> int:
+    # Only local person sessions. Never forward account credentials to an external verifier.
+    claims = credentials and auth.verify_jwt_token(credentials.credentials)
+    if not claims:
+        raise HTTPException(401, "请登录他山账号")
+    user = auth.verified_session(claims)
+    if not user or user.get("auth_type") != "jwt":
+        raise HTTPException(401, "登录已过期，请重新登录")
+    return int(user["sub"])
+
+
+@router.get("/sso/account")
+def get_account(uid: int = Depends(account_user)):
+    return {**account_center.profile(uid), "connections": service.list_connections(uid)}
+
+
+@router.post("/sso/account/profile")
+def edit_account(req: AccountEdit, uid: int = Depends(account_user)):
+    return account_center.edit(uid, req.expected_version, req.field, req.value)
+
+
+@router.post("/sso/account/phone/code")
+async def send_phone_code(req: PhoneCodeRequest, uid: int = Depends(account_user)):
+    return await account_phone.send_code(uid, req.phone, req.password, req.captcha_verify_param)
+
+
+@router.post("/sso/account/phone")
+def change_phone(req: PhoneChangeRequest, uid: int = Depends(account_user)):
+    account_phone.change_phone(uid, req.phone, req.code, req.expected_version)
+    return {"ok": True}
+
+
+@router.post("/sso/account/connection")
+def set_connection(req: ConnectionRequest, uid: int = Depends(account_user)):
+    return service.set_connection(uid, req.client_id, req.linked)

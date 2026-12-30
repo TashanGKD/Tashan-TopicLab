@@ -1857,8 +1857,9 @@ def _apply_oauth_ddl(session) -> None:
 
 def _apply_sso_ddl(session) -> None:
     """Create database-backed SSO tables without changing existing accounts."""
-    from app.services.sso_service import apply_schema
-    apply_schema(session)
+    from app.services import account_phone, sso_service
+    sso_service.apply_schema(session)
+    account_phone.apply_schema(session)
 
 
 def _apply_profile_hub_ddl(session) -> None:

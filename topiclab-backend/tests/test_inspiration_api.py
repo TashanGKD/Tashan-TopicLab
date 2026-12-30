@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, seed_jwt_users):
     database_path = tmp_path / "inspiration.sqlite3"
     monkeypatch.setenv("TOPICLAB_TESTING", "1")
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database_path}")
@@ -31,6 +31,7 @@ def client(tmp_path, monkeypatch):
     main_module = importlib.reload(main_module)
 
     with TestClient(main_module.app) as test_client:
+        seed_jwt_users()
         yield test_client, auth_module
 
     postgres_client.reset_db_state()

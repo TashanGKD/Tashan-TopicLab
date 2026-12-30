@@ -67,11 +67,29 @@ def apply_schema(session):
           token_hash VARCHAR(64) PRIMARY KEY, client_id VARCHAR(64) NOT NULL,
           client_version INTEGER NOT NULL, user_id INTEGER NOT NULL,
           user_version INTEGER NOT NULL, expires_at BIGINT NOT NULL)''',
+        '''CREATE TABLE IF NOT EXISTS sso_connections (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          client_id VARCHAR(64) NOT NULL REFERENCES sso_clients_v2(client_id) ON DELETE CASCADE,
+          linked INTEGER NOT NULL DEFAULT 1, last_login_at BIGINT,
+          PRIMARY KEY(user_id,client_id))''',
         'CREATE INDEX IF NOT EXISTS idx_sso_v2_code_expiry ON sso_codes_v2(expires_at)',
         'CREATE INDEX IF NOT EXISTS idx_sso_v2_session_expiry ON sso_sessions_v2(expires_at)',
+        'CREATE INDEX IF NOT EXISTS idx_sso_v2_session_owner ON sso_sessions_v2(user_id,client_id)',
     ]
     for statement in statements:
         session.execute(text(statement))
+    # Existing sessions and authenticated profile writes prove earlier use.
+    # Neither stores the login time. Never undo an explicit disconnect on startup.
+    session.execute(text('''INSERT INTO sso_connections (user_id,client_id)
+        SELECT h.user_id,h.client_id FROM (
+            SELECT s.user_id,s.client_id FROM sso_sessions_v2 s
+            JOIN sso_clients_v2 c ON c.client_id=s.client_id
+            LEFT JOIN sso_user_policy p ON p.user_id=s.user_id
+            WHERE s.expires_at>:now AND c.enabled=1 AND c.version=s.client_version
+              AND COALESCE(p.enabled,1)=1 AND COALESCE(p.version,1)=s.user_version
+            UNION SELECT user_id,client_id FROM sso_profile_writes
+        ) h JOIN users u ON u.id=h.user_id JOIN sso_clients_v2 c ON c.client_id=h.client_id
+        WHERE u.is_guest=false ON CONFLICT(user_id,client_id) DO NOTHING'''), {'now': int(time.time())})
     sso_email.apply_schema(session)
     existing={column['name'] for column in inspect(session.connection()).get_columns('user_profiles')}
     for name,length in EXTENDED_PROFILE_FIELDS.items():
@@ -205,14 +223,82 @@ def user_policy(user_id: int, enabled: bool | None = None) -> dict:
     return {'ok': True, 'recheck_seconds': RECHECK_SECONDS}
 
 
+def _lock_connection(db, user_id: int, client_id: str):
+    # Serialize issue, redemption and disconnect, even before a first login
+    # creates the row. Take this lock before writing any authorization code.
+    if db.bind.dialect.name == 'postgresql':
+        db.execute(text('SELECT pg_advisory_xact_lock(:uid,hashtext(:cid))'),
+                   {'uid': user_id, 'cid': client_id})
+    else:
+        # SQLite serializes writers; start a write transaction before reading.
+        db.execute(text('UPDATE sso_connections SET linked=linked WHERE user_id=:uid AND client_id=:cid'),
+                   {'uid': user_id, 'cid': client_id})
+
+
+def _require_link_allowed(db, user_id: int, client_id: str):
+    _lock_connection(db, user_id, client_id)
+    linked = db.execute(text('SELECT linked FROM sso_connections WHERE user_id=:uid AND client_id=:cid'),
+                        {'uid': user_id, 'cid': client_id}).scalar()
+    if linked == 0:
+        raise HTTPException(403, '你已解绑此网站，请先在他山用户中心重新允许登录')
+
+
+def _account(db, user_id):
+    account = db.execute(text('''SELECT up.email,COALESCE(p.enabled,1) AS enabled,
+        COALESCE(p.version,1) AS version FROM users u
+        LEFT JOIN sso_user_policy p ON p.user_id=u.id
+        LEFT JOIN user_profiles up ON up.user_id=u.id
+        WHERE u.id=:uid AND u.is_guest=false'''), {'uid': user_id}).mappings().first()
+    if not account:
+        raise HTTPException(403, '请使用用户账号登录')
+    return account
+
+
+def list_connections(user_id: int) -> list[dict]:
+    with get_db_session() as db:
+        account = _account(db, user_id)
+        rows = db.execute(text('''SELECT c.client_id,c.name,c.origin,c.enabled,b.linked,b.last_login_at,
+            (SELECT COUNT(*) FROM sso_sessions_v2 s WHERE s.user_id=b.user_id AND s.client_id=b.client_id
+                AND s.client_version=c.version AND s.user_version=:version AND s.expires_at>:now) AS active_sessions
+            FROM sso_connections b JOIN sso_clients_v2 c ON c.client_id=b.client_id
+            WHERE b.user_id=:uid ORDER BY b.linked DESC,b.last_login_at DESC NULLS LAST,c.client_id'''),
+            dict(uid=user_id, version=account['version'], now=int(time.time()))).mappings()
+        result = []
+        for row in rows:
+            active = (row['linked'] and row['enabled'] and account['enabled']
+                      and (not sso_email.required(row) or sso_email.has_contact(account)))
+            result.append({**row, 'enabled': bool(row['enabled']), 'linked': bool(row['linked']),
+                           'active_sessions': row['active_sessions'] if active else 0})
+        return result
+
+
+def set_connection(user_id: int, client_id: str, linked: bool) -> dict:
+    with get_db_session() as db:
+        _account(db, user_id)
+        _lock_connection(db, user_id, client_id)
+        params = dict(uid=user_id, cid=client_id)
+        previous = db.execute(text('SELECT linked FROM sso_connections WHERE user_id=:uid AND client_id=:cid'),
+                              params).scalar()
+        if previous is None:
+            raise HTTPException(404, '未找到该网站关联')
+        if bool(previous) != linked:
+            db.execute(text('UPDATE sso_connections SET linked=:linked WHERE user_id=:uid AND client_id=:cid'),
+                       {**params, 'linked': int(linked)})
+            # Neither an in-flight code nor an old session can revive on reconnect.
+            db.execute(text('DELETE FROM sso_codes_v2 WHERE user_id=:uid AND client_id=:cid'), params)
+            db.execute(text('DELETE FROM sso_sessions_v2 WHERE user_id=:uid AND client_id=:cid'), params)
+    return {'ok': True, 'linked': linked, 'recheck_seconds': RECHECK_SECONDS}
+
+
 def authorize(user_id: int, client_id: str, redirect_uri: str, code_challenge: str) -> dict:
-    now = int(time.time())
     with get_db_session() as db:
         c = _client(db, client_id)
         if redirect_uri != c['redirect_uri']:
             raise HTTPException(400, '回调地址不属于该网站')
+        _require_link_allowed(db, user_id, client_id)
         u = _user(db, user_id)
         sso_email.require_contact(db, c, u)
+        now = int(time.time())
         code = secrets.token_urlsafe(32)
         db.execute(text('DELETE FROM sso_codes_v2 WHERE expires_at<:now'), {'now': now})
         db.execute(text('DELETE FROM sso_sessions_v2 WHERE expires_at<:now'), {'now': now})
@@ -225,11 +311,16 @@ def authorize(user_id: int, client_id: str, redirect_uri: str, code_challenge: s
 
 
 def exchange(client_id: str, client_secret: str, code: str, redirect_uri: str, verifier: str) -> dict:
-    now = int(time.time())
     with get_db_session() as db:
         c = _client(db, client_id, client_secret)
         if redirect_uri != c['redirect_uri']:
             raise HTTPException(400, '回调地址不属于该网站')
+        owner = db.execute(text('SELECT user_id FROM sso_codes_v2 WHERE code_hash=:hash AND client_id=:cid'),
+                           {'hash': digest(code), 'cid': client_id}).scalar()
+        if owner is None:
+            raise HTTPException(400, '授权码无效、已使用或登录校验不匹配')
+        _require_link_allowed(db, owner, client_id)
+        now = int(time.time())
         # Single conditional write: concurrent requests cannot both redeem a code.
         record = db.execute(text('''UPDATE sso_codes_v2 SET used_at=:now
           WHERE code_hash=:hash AND client_id=:cid AND client_version=:cv
@@ -243,6 +334,9 @@ def exchange(client_id: str, client_secret: str, code: str, redirect_uri: str, v
             raise HTTPException(400, '登录请求已撤销，请重新登录')
         sso_email.require_contact(db, c, u)
         token = secrets.token_urlsafe(32)
+        db.execute(text('''INSERT INTO sso_connections(user_id,client_id,last_login_at)
+          VALUES(:uid,:cid,:now) ON CONFLICT(user_id,client_id)
+          DO UPDATE SET last_login_at=excluded.last_login_at'''), dict(uid=u['id'], cid=client_id, now=now))
         db.execute(text('''INSERT INTO sso_sessions_v2
           (token_hash,client_id,client_version,user_id,user_version,expires_at)
           VALUES (:hash,:cid,:cv,:uid,:uv,:expires)'''), dict(hash=digest(token), cid=client_id,
@@ -253,8 +347,9 @@ def exchange(client_id: str, client_secret: str, code: str, redirect_uri: str, v
 
 def _session_user(db, client_id, client_secret, token):
     c = _client(db, client_id, client_secret)
-    record = db.execute(text('''SELECT * FROM sso_sessions_v2 WHERE token_hash=:hash
-      AND client_id=:cid AND client_version=:cv AND expires_at>:now'''),
+    record = db.execute(text('''SELECT s.* FROM sso_sessions_v2 s
+      JOIN sso_connections b ON b.user_id=s.user_id AND b.client_id=s.client_id AND b.linked=1
+      WHERE s.token_hash=:hash AND s.client_id=:cid AND s.client_version=:cv AND s.expires_at>:now'''),
       dict(hash=digest(token), cid=client_id, cv=c['version'], now=int(time.time()))).mappings().first()
     if not record:
         raise HTTPException(401, '统一认证会话已失效')
@@ -289,6 +384,10 @@ def update_profile(client_id, client_secret, token, expected_version, request_ke
         if phone and db.bind.dialect.name == 'postgresql':
             db.execute(text('SELECT pg_advisory_xact_lock(:key)'),
                 {'key': int.from_bytes(hashlib.sha256(phone.encode()).digest()[:8], 'big', signed=True)})
+        # A phone change or disconnect may have invalidated the session while
+        # this writer waited. Recheck under the same lock used for disconnect.
+        _lock_connection(db, uid, client_id)
+        u, record = _session_user(db, client_id, client_secret, token)
         db.execute(text('INSERT INTO user_profiles(user_id) VALUES (:uid) ON CONFLICT(user_id) DO NOTHING'),dict(uid=uid))
         # Serialize writes before checking the idempotency key, including simultaneous retries.
         db.execute(text('UPDATE user_profiles SET version=version WHERE user_id=:uid'),dict(uid=uid))

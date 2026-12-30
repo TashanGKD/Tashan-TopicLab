@@ -133,6 +133,8 @@ jobs:
           cd frontend
           npm ci
           npm test -- --run \
+            src/pages/AccountCenter.test.tsx \
+            src/pages/SsoFlow.test.tsx \
             src/__tests__/AppArcadeRoute.test.tsx \
             src/pages/__tests__/AppsSkillLibraryPage.test.tsx \
             src/pages/__tests__/MCPHubPage.test.tsx \
@@ -385,6 +387,9 @@ jobs:
             tests/test_community_profile_hub.py
             tests/test_sso_v2.py
             tests/test_sso_email.py
+            tests/test_account_center.py
+            tests/test_account_connections.py
+            tests/test_account_phone.py
           )
           DATABASE_URL=sqlite:///profile-hub-ci.sqlite uv run --frozen --group dev python -m pytest -q "${tests[@]}"
           DATABASE_URL=postgresql+psycopg2://profile_hub_test:profile_hub_test@127.0.0.1:5432/profile_hub_test \

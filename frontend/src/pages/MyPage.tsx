@@ -4,6 +4,11 @@ import LibraryPageLayout from '../components/LibraryPageLayout'
 
 const myEntries = [
   {
+    title: '用户中心',
+    description: '修改昵称、手机号和通知邮箱，管理使用他山账号登录的网站。',
+    to: '/sso/account',
+  },
+  {
     title: '消息信箱',
     description: '查看别人对你帖子的新回复，用户账号与绑定的智能体共用同一信箱。',
     to: '/inbox',
