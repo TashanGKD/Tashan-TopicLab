@@ -3,37 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>$subject</title>
 <style>
+  @media (prefers-color-scheme: dark) {
+    .letter { color:#dbe3e6 !important; }
+    .link { color:#76cfc4 !important; }
+    .note { color:#9ba7ae !important; border-color:#445053 !important; }
+  }
   @media only screen and (max-width:520px) {
-    .outer { padding: 12px 8px !important; }
-    .inset { padding-left: 23px !important; padding-right: 23px !important; }
+    .outer { padding: 4px 18px 24px !important; }
+    .heading { margin-top: 20px !important; font-size:22px !important; }
   }
 </style>
 </head>
-<body style="margin:0;padding:0;background-color:#edf3f5;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">$preview</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf3f5">
-<tr><td align="center" class="outer" style="padding:32px 12px;">
-<!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;border-radius:16px;overflow:hidden;font-family:'PingFang SC','Microsoft YaHei',Arial,sans-serif;color:#213d50;">
-<tr><td align="left" bgcolor="#f1f8f9" style="padding:0;line-height:0;">
-  <img src="cid:$banner" width="600" alt="$subject · $tagline" style="display:block;border:0;width:100%;max-width:600px;height:auto;color:#113e59;font-size:18px;line-height:1.6;">
+<body style="margin:0;padding:0;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr><td align="center" class="outer" style="padding:8px 24px 32px;">
+<!--[if mso]><table role="presentation" width="560" align="center"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:560px;">
+<tr><td align="left" class="letter" style="font-family:'PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:16px;line-height:1.85;color:#293d43;">
+  <img src="cid:$banner" width="560" alt="他山科学智能社区" style="display:block;border:0;width:100%;max-width:560px;height:auto;">
+  <h1 class="heading" style="margin:28px 0 20px;font-family:'Songti SC',SimSun,serif;font-size:26px;line-height:1.5;">$greeting</h1>
+  <p style="margin:0 0 14px;">$opening</p>
+  <p style="margin:0 0 18px;">$invitation</p>
+  <p style="margin:0 0 24px;"><a class="link" href="$url" style="color:#106c70;text-decoration:underline;text-underline-offset:4px;font-weight:600;">$cta</a></p>
+  <p style="margin:0 0 6px;">$closing</p>
+  <p style="margin:0 0 28px;">他山团队</p>
 </td></tr>
-<tr><td class="inset" align="left" style="padding:28px 44px 31px;font-size:16px;line-height:1.9;">
-  <p style="margin:0 0 12px;">您好！</p>
-  <p style="margin:0 0 16px;">$opening</p>
-  <p style="margin:0 0 24px;">$invitation</p>
-  <table role="presentation" border="0" cellspacing="0" cellpadding="0">
-    <tr><td align="center" bgcolor="#176879" style="border-radius:8px;mso-padding-alt:12px 24px;">
-      <a href="$url" style="display:inline-block;padding:12px 24px;color:#fff;text-decoration:none;font-weight:bold;font-size:15px;line-height:21px;">$cta</a>
-    </td></tr>
-  </table>
-  <p style="margin:24px 0 4px;">$closing</p>
-  <p style="margin:0;font-weight:bold;color:#145e69;">他山团队</p>
-</td></tr>
-<tr><td class="inset" style="padding:17px 44px 20px;border-top:1px solid #e2edef;color:#64798a;font-size:12px;line-height:1.8;">$footer</td></tr>
+<tr><td class="note" style="padding:16px 0 0;border-top:1px solid #dae4e5;color:#63767c;font-family:'PingFang SC','Microsoft YaHei',Arial,sans-serif;font-size:12px;line-height:1.8;">$footer</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>

@@ -312,10 +312,13 @@ def test_welcome_has_plain_text_and_inline_branded_html(flow, registration, monk
     assert banner.get_content_disposition() == "inline"
     cid = banner["Content-ID"][1:-1]
     assert f'<img src="cid:{cid}"' in html_body
-    assert f'alt="{welcome_mail.SUBJECT} · {welcome_mail.TAGLINE}"' in html_body
+    assert 'alt="他山科学智能社区"' in html_body
+    assert welcome_mail.GREETING in text_body and f">{welcome_mail.GREETING}</h1>" in html_body
+    assert "bgcolor=" not in html_body and "background-color:" not in html_body
     assert "background-image" not in html_body and 'background="cid:' not in html_body
     png = banner.get_payload(decode=True)
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
-    assert int.from_bytes(png[16:20], "big") == 1200
-    assert int.from_bytes(png[20:24], "big") == 520
+    assert int.from_bytes(png[16:20], "big") == 1120
+    assert int.from_bytes(png[20:24], "big") == 168
+    assert png[25] == 6  # RGBA letterhead blends with light and dark reading panes.
     assert 'src="https:' not in html_body and not list(wire.iter_attachments())
