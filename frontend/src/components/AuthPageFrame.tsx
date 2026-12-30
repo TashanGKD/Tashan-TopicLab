@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, type ReactNode } from 'react';
 import './UnifiedAuth.css';
 
@@ -43,6 +44,7 @@ export function UnifiedAuthComplete() {
       <div role="status" className="text-center">
         <h1 className="mb-3 text-xl font-semibold">已登录他山账号</h1>
         <p className="text-sm leading-6 text-slate-500">请返回需要登录的网站，点击登录即可继续。</p>
+        <Link className="mt-5 inline-block font-semibold" to="/sso/account">进入用户中心 →</Link>
       </div>
     </AuthPageFrame>
   );

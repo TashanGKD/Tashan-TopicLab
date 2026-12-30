@@ -50,6 +50,7 @@ const InspirationSubmitPage = lazy(() => import('./pages/InspirationSubmitPage')
 const InspirationNeedDetailPage = lazy(() => import('./pages/InspirationNeedDetailPage'))
 const WechatGroupQrPage = lazy(() => import('./pages/WechatGroupQrPage'))
 const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'))
+const AccountCenter = lazy(() => import('./pages/AccountCenter'))
 const AdminSsoPage = lazy(() => import('./pages/AdminSsoPage'))
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'))
 
@@ -101,6 +102,7 @@ function App() {
             <Route path="/qr/:slug" element={<WechatGroupQrPage />} />
             <Route path="/register" element={<Register />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/sso/account" element={<AccountCenter />} />
             <Route path="/sso/login" element={<Login />} />
             <Route path="/sso/register" element={<Register />} />
             <Route path="/sso/forgot-password" element={<ForgotPassword />} />

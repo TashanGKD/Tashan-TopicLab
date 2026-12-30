@@ -1,0 +1,258 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, Navigate } from 'react-router-dom';
+import { accountApi, type Account, type Connection } from '../api/account';
+import { AuthApiError, clearAuthSession, tokenManager } from '../api/auth';
+import AuthPasswordInput from '../components/AuthPasswordInput';
+import { useCaptcha } from '../hooks/useCaptcha';
+import '../components/UnifiedAuth.css';
+import './AccountCenter.css';
+
+const login = '/sso/login?next=/sso/account';
+const labels = { username: '昵称', phone: '手机号', email: '通知邮箱' };
+type Field = keyof typeof labels;
+type ErrorHandler = (error: unknown) => void;
+
+export default function AccountCenter() {
+  const [token, setToken] = useState(tokenManager.get);
+  const [changed, setChanged] = useState(false);
+  useEffect(() => {
+    const previous = document.title;
+    document.title = '用户中心 · 他山统一认证';
+    const sync = () => setToken(tokenManager.get());
+    window.addEventListener('storage', sync);
+    window.addEventListener('auth-change', sync);
+    window.addEventListener('pageshow', sync);
+    return () => {
+      document.title = previous;
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('auth-change', sync);
+      window.removeEventListener('pageshow', sync);
+    };
+  }, []);
+
+  if (!token && !changed) return <Navigate replace to={login} />;
+  return (
+    <div className="unified-auth account">
+      <div className="unified-auth__shapes" aria-hidden="true"><i /><i /><i /></div>
+      <div className="account-wrap">
+        <header className="account-header">
+          <img src={import.meta.env.BASE_URL + 'auth-center/logo_horizontal.png'} alt="他山" />
+          <span>他山统一认证</span>
+          {token && <button onClick={clearAuthSession}>退出登录</button>}
+        </header>
+        {token ? <Dashboard key={token} token={token} onChanged={() => {
+          setChanged(true);
+          clearAuthSession();
+        }} /> : (
+          <section className="account-box" role="status">
+            <h1>手机号已换绑</h1>
+            <p>原有登录已失效，请用新手机号和原密码重新登录。</p>
+            <Link to={login} replace>重新登录 →</Link>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({ token, onChanged }: { token: string; onChanged: () => void }) {
+  const [data, setData] = useState<Account>();
+  const [edit, setEdit] = useState<Field | Connection>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  function fail(e: unknown) {
+    if (token !== tokenManager.get()) return;
+    if (e instanceof AuthApiError && e.status === 401) {
+      clearAuthSession();
+      return;
+    }
+    setError(e instanceof Error ? e.message : '操作失败，请重试');
+  }
+
+  useEffect(() => {
+    let current = true;
+    accountApi.load(token).then(account => {
+      if (current && tokenManager.get() === token) setData(account);
+    }).catch(e => { if (current) fail(e); });
+    return () => { current = false; };
+  }, [token, attempt]);
+
+  function open(target?: Field | Connection) {
+    setError('');
+    setMessage('');
+    setEdit(target);
+  }
+  function reload() {
+    open();
+    setData(undefined);
+    setAttempt(n => n + 1);
+  }
+  const warning = error && <div className="account-warning" role="alert">{error} <button onClick={reload} type="button">刷新资料</button></div>;
+  if (!data) return <section className="account-box">{warning || <p role="status">正在读取账号信息…</p>}</section>;
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!edit || busy || !data) return;
+    const form = new FormData(e.currentTarget);
+    setError('');
+    setBusy(true);
+    try {
+      let notice: string;
+      if (typeof edit === 'object') {
+        await accountApi.connect(token, edit.client_id, !edit.linked);
+        setData({ ...data, connections: data.connections.map(site => site.client_id === edit.client_id
+          ? { ...site, linked: !edit.linked, active_sessions: 0 } : site) });
+        notice = edit.linked ? '已解除关联' : '已允许重新登录，请前往该网站登录';
+      } else if (edit === 'phone') {
+        await accountApi.change(token, String(form.get('phone')), String(form.get('code')), data.version);
+        if (tokenManager.get() === token) onChanged();
+        return;
+      } else {
+        const profile = await accountApi.edit(token, edit, String(form.get('value')).trim(), data.version);
+        if (tokenManager.get() !== token) return;
+        setData({ ...data, ...profile });
+        const cached = tokenManager.getUser();
+        if (cached?.id === profile.id) {
+          tokenManager.setUser({ ...cached, username: profile.username });
+          window.dispatchEvent(new CustomEvent('auth-change'));
+        }
+        notice = labels[edit] + '已更新';
+      }
+      setEdit(undefined);
+      setMessage(notice);
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
+  }
+
+  const actions = (text: string, danger = false) => (
+    <>
+      {warning}
+      <div className="account-actions">
+        <button type="button" disabled={busy} onClick={() => open()}>取消</button>
+        <button className={danger ? 'danger' : 'primary'} type="submit" disabled={busy}>{busy ? '处理中…' : text}</button>
+      </div>
+    </>
+  );
+
+  const linked = data.connections.filter(site => site.linked).length;
+  return <>
+    <div className="account-intro">
+      <h1>用户中心</h1>
+      <span>他山账号 · {data.id}</span>
+    </div>
+    <div role="status" className="account-notice">{message}</div>
+    <section className="account-box" aria-label="账号资料">
+      <h2>账号资料</h2>
+      {(Object.keys(labels) as Field[]).map(field => {
+        const value = data[field];
+        const phone = field === 'phone';
+        const display = phone && value ? value.slice(0, -8) + ' **** ' + value.slice(-4) : value;
+        return <div key={field} className="account-item">
+          <div className="account-row">
+            <span className="account-label">{labels[field]}</span>
+            <strong>{display || '未设置'}</strong>
+            {phone && !value ? <small>暂不支持自助换绑</small> : edit !== field &&
+              <button aria-label={(phone ? '换绑' : '修改') + labels[field]} disabled={!!edit}
+                onClick={() => open(field)}>{phone ? '换绑' : '修改'}</button>}
+          </div>
+          {edit === field && <form className="account-edit" onSubmit={save}>
+            {field === 'phone'
+              ? <PhoneEditor token={token} busy={busy} setBusy={setBusy} fail={fail} clear={() => setError('')} />
+              : <>
+                <label htmlFor="account-value">新{labels[field]}</label>
+                <input id="account-value" name="value" autoFocus required disabled={busy}
+                  defaultValue={value || ''} type={field === 'email' ? 'email' : 'text'}
+                  autoComplete={field === 'email' ? 'email' : 'nickname'} maxLength={field === 'email' ? 180 : 80} />
+                <p>{field === 'email' ? '用于接收他山通知，请核对地址。登录仍使用手机号。' : '关联网站下次读取统一资料时会获取新昵称。'}</p>
+              </>}
+            {actions(phone ? '确认换绑' : '保存')}
+          </form>}
+        </div>;
+      })}
+    </section>
+    <section className="account-box" aria-label="关联网站">
+      <h2>关联网站 <span>{linked}</span></h2>
+      <p>这里显示你用他山账号登录过的网站。早期登录记录可能不完整。</p>
+      {!data.sso_enabled && <p className="account-warning">此账号的跨站登录已停用。</p>}
+      {!data.connections.length && <p className="account-empty">暂无关联网站</p>}
+      {data.connections.map(site => {
+        const editing = typeof edit === 'object' && edit.client_id === site.client_id;
+        const action = site.linked ? '解绑' : '允许登录';
+        return <div key={site.client_id} className="account-item">
+          <div className="account-row">
+            <div className="account-site">
+              <strong>{site.name}</strong>
+              <span className={site.linked && site.enabled && data.sso_enabled ? 'connected' : ''}>
+                {!site.linked ? '已解绑' : !site.enabled || !data.sso_enabled ? '已停用' : '已关联'}
+              </span>
+              <p>{site.origin}</p>
+              <small>{site.last_login_at ? '最近登录 ' + new Date(site.last_login_at * 1000).toLocaleString('zh-CN', {dateStyle:'medium', timeStyle:'short'}) : '暂无登录时间'}
+                {site.linked && (site.active_sessions ? ` · ${site.active_sessions} 个有效会话` : ' · 当前未登录')}</small>
+            </div>
+            {!editing && <button disabled={!!edit || (!site.linked && (!site.enabled || !data.sso_enabled))}
+              aria-label={action + ' ' + site.name} onClick={() => open(site)}>{action}</button>}
+          </div>
+          {editing && <form className="account-edit" onSubmit={save}>
+            <strong>{site.linked ? '确认解绑' : '允许重新登录'}「{site.name}」？</strong>
+            <p>{site.linked
+              ? '该网站的所有他山登录会话将被撤销，网站下次校验时生效。网站已保存的数据会保留。重新登录前需在这里允许授权。'
+              : '允许后，可再次用他山账号登录该网站。之前的会话不会恢复。'}</p>
+            {actions(site.linked ? '确认解绑' : '确认允许', site.linked)}
+          </form>}
+        </div>;
+      })}
+    </section>
+  </>;
+}
+
+function PhoneEditor({ token, busy, setBusy, fail, clear }: {
+  token: string; busy: boolean; setBusy: (value: boolean) => void; fail: ErrorHandler; clear: () => void;
+}) {
+  const captcha = useCaptcha('sms');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [sent, setSent] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [seconds]);
+
+  async function send() {
+    clear();
+    if (!/^1[3-9][0-9]{9}$/.test(phone)) return fail(new Error('请输入正确的新手机号'));
+    if (!password) return fail(new Error('请填写当前登录密码'));
+    setBusy(true);
+    try {
+      const result = await captcha.run(proof => accountApi.send(token, phone, password, proof));
+      setSent(phone);
+      setSeconds(result.retry_after);
+      setPassword('');
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <p>换绑后需用新手机号和原密码重新登录，关联网站也需要重新登录。</p>
+    {captcha.element}
+    <label htmlFor="new-phone">新手机号</label>
+    <input autoFocus id="new-phone" name="phone" autoComplete="tel" inputMode="numeric" maxLength={11}
+      required pattern="1[3-9][0-9]{9}" value={phone} onChange={e => setPhone(e.target.value)} disabled={busy} />
+    <label htmlFor="account-password">当前登录密码</label>
+    <AuthPasswordInput unified id="account-password" autoComplete="current-password" disabled={busy}
+      value={password} onChange={e => setPassword(e.target.value)} placeholder={sent === phone && sent ? '重新发送时请再次输入密码' : '用于验证身份'} />
+    <label htmlFor="new-code">短信验证码</label>
+    <div className="account-code">
+      <input id="new-code" name="code" disabled={busy} inputMode="numeric" autoComplete="one-time-code"
+        required pattern="[0-9]{6}" maxLength={6} placeholder="6 位数字" />
+      <button type="button" disabled={busy || !!seconds || !captcha.ready} onClick={send}>
+        {seconds ? seconds + ' 秒后重发' : sent ? '重新发送' : '获取验证码'}
+      </button>
+    </div>
+    {sent && sent === phone && <p role="status">验证码已发送至新手机，5 分钟内有效。</p>}
+  </>;
+}

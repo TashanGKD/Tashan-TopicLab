@@ -57,6 +57,10 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
         return;
       }
       if (data.token && unified) {
+        if (from === '/sso/account') {
+          navigate('/sso/account', { replace: true });
+          return;
+        }
         setComplete(true);
         return;
       }
@@ -93,6 +97,9 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
 
   return (
     <AuthPageFrame unified={unified} title="登录">
+          {unified && !onAuthorized && tokenManager.get() && (
+            <div className="mb-4 text-center text-sm"><Link to="/sso/account">进入用户中心 →</Link></div>
+          )}
           {captcha.element}
           <h1 className="text-xl font-serif font-bold text-center mb-2">{unified ? '欢迎回来' : '登录'}</h1>
           <p className="text-sm text-gray-500 text-center mb-6">

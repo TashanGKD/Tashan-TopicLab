@@ -1,7 +1,7 @@
 import { type ComponentType, useEffect, useState } from 'react';
 import { authApi, AuthApiError, clearAuthSession, SsoEmailRequired, tokenManager } from '../api/auth';
 import type { SsoEmailProfile } from '../api/auth';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { authPath } from '../utils/sso';
 import AuthPageFrame from './AuthPageFrame';
 
@@ -80,6 +80,7 @@ function Authorize({ token, params }: Request) {
       <h1 className="text-center">暂时无法返回原网站</h1>
       <p className="my-4 text-sm text-red-700" role="alert">{error}</p>
       <button className="w-full" type="button" onClick={() => retry('retry')}>重新授权</button>
+      <div className="mt-4 text-center text-sm"><Link to="/sso/account">在用户中心管理关联网站</Link></div>
       <SwitchAccount token={token} params={params} />
     </AuthPageFrame>
   );

@@ -239,15 +239,19 @@ def _is_admin_identity(user_id: int | None, phone: str | None, db_is_admin: bool
     return False
 
 
-def _load_user_admin_flag(user_id: int | None, phone: str | None) -> bool:
+def _session_admin_flag(user_id: int, phone: str, phone_version: int) -> bool | None:
+    """None means that the signed session no longer belongs to this account."""
     if DATABASE_CONFIGURED and user_id is not None:
         with get_db_session() as session:
             row = session.execute(
-                text("SELECT is_admin, phone FROM users WHERE id = :id"),
+                text("""SELECT u.is_admin, u.phone, COALESCE(v.version,0) AS phone_version
+                        FROM users u LEFT JOIN account_phone_versions v ON v.user_id=u.id
+                        WHERE u.id = :id"""),
                 {"id": user_id},
             ).fetchone()
-        if row:
-            return _is_admin_identity(user_id, row[1], bool(row[0]))
+        if not row or row.phone != phone or row.phone_version != phone_version:
+            return None
+        return _is_admin_identity(user_id, row.phone, bool(row.is_admin))
     if phone:
         user = _get_dev_user(phone) if not DATABASE_CONFIGURED else None
         if user:
@@ -357,9 +361,10 @@ async def send_sms(phone: str, code: str) -> tuple[bool, str]:
     return await send_verification_sms(phone, code)
 
 
-def create_jwt_token(user_id: int, phone: str, *, is_admin: bool = False) -> str:
+def create_jwt_token(user_id: int, phone: str, *, is_admin: bool = False, phone_version: int = 0) -> str:
     expiration = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRATION_HOURS)
     payload = {"sub": str(user_id), "phone": phone, "exp": expiration, "is_admin": is_admin}
+    payload["phone_version"] = phone_version
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
@@ -663,6 +668,9 @@ def _find_or_create_watcha_oauth_user(
                 "is_guest": bool(created.is_guest),
                 "created_at": _to_iso_datetime(created.created_at),
             }
+    user["phone_version"] = session.execute(text(
+        "SELECT version FROM account_phone_versions WHERE user_id=:uid"
+    ), {"uid": user["id"]}).scalar() or 0
     session.execute(
         text(
             """
@@ -1793,14 +1801,24 @@ def verify_openclaw_api_key(token: str) -> Optional[dict]:
     return None
 
 
+def verified_session(jwt_payload: dict) -> Optional[dict]:
+    """Validate decoded, signed user claims against the current phone binding."""
+    subject = jwt_payload.get("sub", "")
+    if not isinstance(subject, str) or not subject.isdecimal() or not jwt_payload.get("phone"):
+        return None
+    admin = _session_admin_flag(int(subject), jwt_payload["phone"], jwt_payload.get("phone_version", 0))
+    if admin is None:
+        return None
+    jwt_payload.setdefault("auth_type", "jwt")
+    jwt_payload["is_admin"] = admin
+    set_authenticated_actor_context(jwt_payload)
+    return jwt_payload
+
+
 def verify_access_token(token: str) -> Optional[dict]:
     jwt_payload = verify_jwt_token(token)
     if jwt_payload:
-        jwt_payload.setdefault("auth_type", "jwt")
-        user_id = int(jwt_payload["sub"]) if jwt_payload.get("sub") is not None else None
-        jwt_payload["is_admin"] = _load_user_admin_flag(user_id, jwt_payload.get("phone"))
-        set_authenticated_actor_context(jwt_payload)
-        return jwt_payload
+        return verified_session(jwt_payload)
     payload = verify_openclaw_api_key(token)
     if payload:
         set_authenticated_actor_context(payload)
@@ -1817,7 +1835,7 @@ async def resolve_access_token(token: str) -> Optional[dict]:
     if user:
         set_authenticated_actor_context(user)
         return user
-    if token.startswith(('tloc_', 'tlos_', 'tlag_')):
+    if token.startswith(('tloc_', 'tlos_', 'tlag_')) or verify_jwt_token(token) is not None:
         return None
     from app.services import agent_identity as identities
     try:
@@ -1904,7 +1922,8 @@ async def finish_watcha_oauth(req: WatchaOAuthCallbackRequest):
         token_response=token_response,
         claim_token=state_record.get("claim_token"),
     )
-    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")))
+    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")),
+                             phone_version=user.get("phone_version", 0))
     return AuthResponse(
         message="观猹登录成功",
         token=token,
@@ -2082,7 +2101,8 @@ async def register(req: RegisterRequest, background: BackgroundTasks):
         claim_status = None
         claim_detail = None
 
-    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")))
+    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")),
+                             phone_version=user.get("phone_version", 0))
     return {
         "message": "注册成功",
         "token": token,
@@ -2098,7 +2118,10 @@ async def login(req: LoginRequest):
     if DATABASE_CONFIGURED:
         with get_db_session() as session:
             row = session.execute(
-                text("SELECT id, phone, password, username, is_admin, is_guest, created_at FROM users WHERE phone = :phone"),
+                text("""SELECT u.id,u.phone,u.password,u.username,u.is_admin,u.is_guest,u.created_at,
+                            COALESCE(v.version,0) AS phone_version
+                        FROM users u LEFT JOIN account_phone_versions v ON v.user_id=u.id
+                        WHERE u.phone=:phone"""),
                 {"phone": req.phone}
             ).fetchone()
             if not row:
@@ -2111,6 +2134,7 @@ async def login(req: LoginRequest):
                 "is_admin": bool(row[4]),
                 "is_guest": bool(row[5]),
                 "created_at": _to_iso_datetime(row[6]),
+                "phone_version": row.phone_version,
             }
     else:
         user = _get_dev_user(req.phone)
@@ -2135,7 +2159,8 @@ async def login(req: LoginRequest):
                 target_username=user.get("username"),
                 session=session,
             )
-    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")))
+    token = create_jwt_token(user["id"], user["phone"], is_admin=bool(user.get("is_admin")),
+                             phone_version=user.get("phone_version", 0))
     return {
         "message": "登录成功",
         "token": token,

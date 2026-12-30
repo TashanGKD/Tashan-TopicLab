@@ -398,6 +398,13 @@ export default function TopNav() {
             }}
           >
             <Link
+              to="/sso/account"
+              className="block whitespace-nowrap px-4 py-2 text-sm font-serif transition-all hover:bg-gray-50"
+              onClick={() => setUserMenuOpen(false)}
+            >
+              用户中心
+            </Link>
+            <Link
               to="/inbox"
               className="block whitespace-nowrap px-4 py-2 text-sm font-serif transition-all hover:bg-gray-50"
               style={{ color: 'var(--color-gray-dark)' }}
