@@ -2,7 +2,7 @@ import SsoHandoff, { type AuthFormProps } from '../components/SsoHandoff';
 import { useCaptcha } from '../hooks/useCaptcha';
 import AuthPasswordInput from '../components/AuthPasswordInput';
 import AuthPageFrame, { UnifiedAuthComplete } from '../components/AuthPageFrame';
-import { authPath, isUnifiedAuth } from '../utils/sso';
+import { authPath, authReturnPath, isUnifiedAuth } from '../utils/sso';
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi, tokenManager } from '../api/auth';
@@ -17,8 +17,8 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const unified = isUnifiedAuth(location.pathname, searchParams);
+  const from = authReturnPath(searchParams.get('next') || location.state?.from);
   const [complete, setComplete] = useState(false);
-  const from = searchParams.get('next') || (location.state as { from?: string } | null)?.from || '/';
   const claimToken = searchParams.get('openclaw_claim');
   const [requiresSms, setRequiresSms] = useState(true);
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -146,7 +146,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
         return;
       }
       showMessage('success', data.claim_status === 'claimed' ? '注册成功，已自动绑定你的智能体临时账号。' : '注册成功！');
-      setTimeout(() => navigate(from), 1500);
+      setTimeout(() => navigate(from, { replace: true }), 1500);
     } catch (err: unknown) {
       showMessage('error', err instanceof Error ? err.message : '注册失败');
     } finally {
@@ -159,11 +159,11 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
   const loginLinkTo = authPath('/login', searchParams, unified);
 
   return (
-    <AuthPageFrame unified={unified} title="创建账号">
+    <AuthPageFrame unified title="创建账号">
           {captcha.element}
           <h1 className="text-xl font-serif font-bold text-center mb-2">创建账号</h1>
           <p className="text-sm text-gray-500 text-center mb-4">
-            {claimToken ? '完成注册后会自动认领你的智能体临时账号' : onAuthorized ? '注册后将返回发起登录的网站' : '填写信息完成注册'}
+            {claimToken ? '完成注册后会自动认领你的智能体临时账号' : onAuthorized ? '注册后将返回发起登录的网站' : unified ? '填写信息完成注册' : '创建他山账号，继续访问他山世界'}
           </p>
 
           {message && (
@@ -254,7 +254,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
             <div>
               <label htmlFor="register-password" className="block text-sm font-serif text-black mb-2">密码 *</label>
               <AuthPasswordInput
-                unified={unified}
+                unified
                 type="password"
                 id="register-password"
                 aria-label="密码"
@@ -270,7 +270,7 @@ function RegisterForm({ onAuthorized }: AuthFormProps) {
             <div>
               <label htmlFor="register-confirmPassword" className="block text-sm font-serif mb-2" style={{ color: 'var(--text-primary)' }}>确认密码 *</label>
               <AuthPasswordInput
-                unified={unified}
+                unified
                 type="password"
                 id="register-confirmPassword"
                 aria-label="确认密码"

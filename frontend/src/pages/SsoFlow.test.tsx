@@ -1,12 +1,13 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import MyPage from './MyPage';
 import Login from './Login';
 import ForgotPassword from './ForgotPassword';
 import Register from './Register';
 import { shouldHideGlobalChrome } from '../utils/layoutChrome';
 import { authApi } from '../api/auth';
-import { authPath } from '../utils/sso';
+import { authPath, authReturnPath } from '../utils/sso';
 import { siteConfiguration } from '../api/ssoAdmin';
 
 const params = new URLSearchParams({sso_client:'site-test',sso_redirect:'https://site.example/auth/callback',sso_state:'s'.repeat(43),sso_code_challenge:'c'.repeat(43),sso_code_challenge_method:'S256'});
@@ -68,14 +69,54 @@ describe('SSO navigation',()=>{
     expect(screen.queryByRole('button', {name:/观猹/})).toBeNull();
     expect(screen.getByRole('link', {name:'立即注册'}).getAttribute('href')).toMatch(/^\/sso\/register/);
   });
-  it('ordinary World login keeps Watcha and ordinary registration',async()=>{
+  it('World login uses the shared shell and retains Watcha and local navigation',async()=>{
     const start=vi.spyOn(authApi,'startWatchaLogin').mockRejectedValue(new Error('local test'));
     render(<MemoryRouter initialEntries={['/login?next=%2Fme']}><Login/></MemoryRouter>);
-    expect(screen.queryByText('他山统一认证')).toBeNull();
+    expect(screen.getByText('他山统一认证')).toBeTruthy();
+    expect(screen.getByText('使用他山账号登录他山世界')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '显示密码' })).toBeTruthy();
     expect(screen.getByRole('link',{name:'立即注册'}).getAttribute('href')).toBe('/register?next=%2Fme');
     fireEvent.click(screen.getByRole('button',{name:/观猹/}));
     await waitFor(()=>expect(start).toHaveBeenCalled());
     expect(start.mock.calls[0][1]).toBe('/me');
+  });
+  it('offers account editing from World login when a session already exists', () => {
+    localStorage.setItem('auth_token', 'fixture');
+    render(<MemoryRouter initialEntries={['/login']}><Login /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /修改账号信息/ })).toHaveAttribute('href', '/sso/account');
+  });
+  it('links from My Page to account editing and keeps the World return path through recovery and registration', async () => {
+    vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({ registration_requires_sms: false, skip_sms_until: null });
+    const start = vi.spyOn(authApi, 'startWatchaLogin').mockRejectedValue(new Error('local test'));
+    render(
+      <MemoryRouter initialEntries={['/me?tab=1#activity']}>
+        <Routes>
+          <Route path="/me" element={<MyPage />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: /修改账号信息/ })).toHaveAttribute('href', '/sso/account');
+    const clickLink = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
+    clickLink('登录');
+    clickLink('忘记密码？');
+    expect(document.title).toBe('重置密码 · 他山统一认证');
+    clickLink('返回登录');
+    clickLink('立即注册');
+    expect(document.title).toBe('创建账号 · 他山统一认证');
+    clickLink('立即登录');
+    fireEvent.click(screen.getByRole('button', { name: /观猹/ }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.any(String), '/me?tab=1#activity', null));
+  });
+  it('keeps World claim and favorites context while rejecting nonlocal and chained SSO return paths', () => {
+    const context = new URLSearchParams({ next: '/favorites?type=topics', openclaw_claim: 'claim-1' });
+    expect(authPath('/register', context)).toBe('/register?openclaw_claim=claim-1&next=%2Ffavorites%3Ftype%3Dtopics');
+    expect(authReturnPath(context.get('next'))).toBe('/favorites?type=topics');
+    for (const value of [null, {}, 'https://outside.example', '//outside.example', '/\\outside.example', '/..//outside.example', '/\n/outside.example', '/sso/login?sso_client=site']) {
+      expect(authReturnPath(value)).toBe('/');
+    }
   });
   it('registration and recovery retain the shell without a requesting site', async()=>{
     vi.spyOn(authApi, 'getRegisterConfig').mockResolvedValue({registration_requires_sms:false,skip_sms_until:null});

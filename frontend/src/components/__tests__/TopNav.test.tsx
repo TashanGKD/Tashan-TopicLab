@@ -151,6 +151,7 @@ describe('TopNav', () => {
     fireEvent.click(await screen.findByRole('button', { name: /普通用户/ }))
 
     await waitFor(() => expect(screen.getByRole('button', { name: '退出登录' })).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: '修改账号信息' })).toHaveAttribute('href', '/sso/account')
     expect(screen.queryByRole('link', { name: '控制台' })).not.toBeInTheDocument()
   })
 })

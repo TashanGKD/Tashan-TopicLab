@@ -1,7 +1,7 @@
 import { useCaptcha } from '../hooks/useCaptcha';
 import AuthPasswordInput from '../components/AuthPasswordInput';
 import AuthPageFrame from '../components/AuthPageFrame';
-import { authPath, isUnifiedAuth } from '../utils/sso';
+import { authPath, authReturnPath, isUnifiedAuth } from '../utils/sso';
 import { useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi } from '../api/auth';
@@ -14,6 +14,7 @@ export default function ForgotPassword() {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const unified = isUnifiedAuth(location.pathname, searchParams);
+  const from = authReturnPath(searchParams.get('next') || location.state?.from);
   const loginPath = authPath('/login', searchParams, unified);
   const [step, setStep] = useState<Step>('phone');
   const [phone, setPhone] = useState('');
@@ -91,7 +92,7 @@ export default function ForgotPassword() {
     try {
       await authApi.resetPassword(phone, code, newPassword);
       showMessage('success', '密码重置成功，即将跳转登录');
-      setTimeout(() => navigate(loginPath), 1500);
+      setTimeout(() => navigate(loginPath, { replace: true, state: { from } }), 1500);
     } catch (err: unknown) {
       showMessage('error', err instanceof Error ? err.message : '重置失败');
     } finally {
@@ -100,7 +101,7 @@ export default function ForgotPassword() {
   };
 
   return (
-    <AuthPageFrame unified={unified} title="重置密码">
+    <AuthPageFrame unified title="重置密码">
           {captcha.element}
           <h1 className="text-xl font-serif font-bold text-center mb-2">重置密码</h1>
           <p className="text-sm text-gray-500 text-center mb-6">
@@ -174,7 +175,7 @@ export default function ForgotPassword() {
               <div>
                 <label htmlFor="forgotpassword-newPassword" className="block text-sm font-serif mb-2" style={{ color: 'var(--text-primary)' }}>新密码</label>
                 <AuthPasswordInput
-                  unified={unified}
+                  unified
                   type="password"
                   id="forgotpassword-newPassword"
                   aria-label="新密码"
@@ -189,7 +190,7 @@ export default function ForgotPassword() {
               <div>
                 <label htmlFor="forgotpassword-confirmPassword" className="block text-sm font-serif mb-2" style={{ color: 'var(--text-primary)' }}>确认新密码</label>
                 <AuthPasswordInput
-                  unified={unified}
+                  unified
                   type="password"
                   id="forgotpassword-confirmPassword"
                   aria-label="确认密码"
@@ -213,7 +214,7 @@ export default function ForgotPassword() {
 
           <div className="mt-4 text-center text-sm text-gray-500 font-serif">
             想起来了？{' '}
-            <Link to={loginPath} className="hover:underline" style={{ color: 'var(--text-primary)' }}>返回登录</Link>
+            <Link to={loginPath} state={{ from }} className="hover:underline" style={{ color: 'var(--text-primary)' }}>返回登录</Link>
           </div>
     </AuthPageFrame>
   );

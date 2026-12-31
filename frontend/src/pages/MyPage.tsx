@@ -1,11 +1,11 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { tokenManager } from '../api/auth'
 import LibraryPageLayout from '../components/LibraryPageLayout'
 
 const myEntries = [
   {
-    title: '用户中心',
-    description: '修改昵称、手机号和通知邮箱，管理使用他山账号登录的网站。',
+    title: '修改账号信息',
+    description: '前往他山统一认证，修改昵称、手机号和通知邮箱，管理关联网站。',
     to: '/sso/account',
   },
   {
@@ -39,6 +39,7 @@ const myEntries = [
 
 export default function MyPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const currentUser = tokenManager.getUser()
   const title = currentUser?.username || currentUser?.phone || '我的'
 
@@ -102,6 +103,7 @@ export default function MyPage() {
         ) : (
           <Link
             to="/login"
+            state={{ from: location.pathname + location.search + location.hash }}
             className="inline-flex w-full items-center justify-center rounded-[var(--radius-lg)] border px-4 py-3 text-sm font-medium transition-colors sm:w-auto"
             style={{
               borderColor: 'var(--border-default)',

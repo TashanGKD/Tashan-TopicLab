@@ -240,10 +240,10 @@ export default function TopNav() {
     navigate('/')
   }
 
+  const nextPath = location.pathname + location.search + location.hash
   const handleWatchaLogin = async () => {
     if (watchaLoading) return
     setWatchaLoading(true)
-    const nextPath = `${location.pathname}${location.search}`
     try {
       const data = await authApi.startWatchaLogin(buildWatchaCallbackUri(), nextPath, null)
       window.location.assign(data.authorization_url)
@@ -348,6 +348,7 @@ export default function TopNav() {
               <div className="flex items-center gap-2">
                 <Link
                   to="/login"
+                  state={{ from: nextPath }}
                   className="text-sm font-serif transition-all hover:opacity-80"
                   style={{ color: 'var(--color-gray)' }}
                 >
@@ -369,6 +370,7 @@ export default function TopNav() {
                 </button>
                 <Link
                   to="/register"
+                  state={{ from: nextPath }}
                   className="px-3 py-1.5 rounded-[var(--radius-md)] text-sm font-serif font-medium transition-all hover:opacity-90 whitespace-nowrap"
                   style={{
                     background: 'var(--color-gray-light)',
@@ -402,7 +404,7 @@ export default function TopNav() {
               className="block whitespace-nowrap px-4 py-2 text-sm font-serif transition-all hover:bg-gray-50"
               onClick={() => setUserMenuOpen(false)}
             >
-              用户中心
+              修改账号信息
             </Link>
             <Link
               to="/inbox"
