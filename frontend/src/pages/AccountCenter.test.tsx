@@ -17,6 +17,7 @@ function open() {
 
 const user = { id: 9, username: '小林', phone: '13800000001', created_at: '' };
 const profile = { ...user, email: 'user@example.org', version: 2, sso_enabled: true };
+const shared = { real_name: '林舟', organization: '自然科学研究院', identities: ['研究助理'] };
 const site = { client_id: 'example', name: '示例站点', origin: 'https://example.org',
   active_sessions: 1, last_login_at: null, linked: true, enabled: true };
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -26,7 +27,7 @@ beforeEach(() => {
   tokenManager.set('current');
   tokenManager.setUser(user);
   vi.spyOn(authApi, 'getCaptchaConfig').mockResolvedValue({ enabled: false });
-  vi.spyOn(accountApi, 'load').mockResolvedValue({ ...profile, connections: [site] });
+  vi.spyOn(accountApi, 'load').mockResolvedValue({ ...profile, shared_profile: shared, connections: [site] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
@@ -99,5 +100,98 @@ describe('统一认证用户中心', () => {
     expect(change).toHaveBeenCalledWith('current', '13800000002', '123456', 2);
     expect(tokenManager.get()).toBeNull();
     expect(tokenManager.getUser()).toBeNull();
+  });
+});
+
+describe('共享个人资料', () => {
+  const latest = { ...profile, version: 4, connections: [site], shared_profile: {
+    ...shared, real_name: '已更新的姓名', major: '物理', identities: ['博士研究生'],
+  } };
+  async function start() {
+    open();
+    await screen.findByText('林舟');
+    click('编辑个人资料');
+  }
+  it('submits only the changed shared fields and carries the new version to other editors', async () => {
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(latest)));
+    const edit = vi.spyOn(accountApi, 'edit').mockResolvedValue({ ...profile, version: 5 });
+    await start();
+    expect(screen.getByRole('button', { name: '保存资料' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '解绑 示例站点' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '修改昵称' })).toBeDisabled();
+    expect(document.querySelectorAll('.shared-grid [name]')).toHaveLength(19);
+    fill('姓名', '已更新的姓名');
+    fill('单位', ' 自然科学研究院 ');
+    fill('专业', '物理');
+    fireEvent.click(screen.getByText('职业与身份'));
+    click('研究助理');
+    click('博士研究生');
+    click('保存资料');
+    await screen.findByText('个人资料已更新');
+    const [url, options] = request.mock.calls[0];
+    expect(url).toBe('/api/auth/sso/account/shared-profile');
+    expect(options?.headers).toMatchObject({Authorization: 'Bearer current'});
+    expect(options?.method).toBe('POST');
+    expect(JSON.parse(String(options?.body))).toEqual({ expected_version: 2,
+      changes: { real_name: '已更新的姓名', major: '物理', identities: ['博士研究生'] } });
+    expect(screen.getByText('已更新的姓名')).toBeTruthy();
+    click('修改昵称');
+    fill('新昵称', '小方');
+    click('保存');
+    await waitFor(() => expect(edit).toHaveBeenCalledWith('current', 'username', '小方', 4));
+  });
+
+  it('retains the draft on conflict, shows current values and requires explicit reconciliation', async () => {
+    const save = vi.spyOn(accountApi, 'editShared').mockRejectedValueOnce(new AuthApiError('冲突', 409))
+      .mockResolvedValueOnce({ ...latest, version: 5 });
+    await start();
+    vi.mocked(accountApi.load).mockResolvedValueOnce(latest);
+    fill('姓名', '我的填写');
+    fill('研究方向', '凝聚态');
+    click('保存资料');
+    expect(await screen.findByRole('alert')).toHaveTextContent('已保留本次修改');
+    expect(screen.getByLabelText('姓名')).toHaveValue('我的填写');
+    expect(screen.getByLabelText('专业')).toHaveValue('物理');
+    expect(screen.getByRole('button', { name: '保存资料' })).toBeDisabled();
+    expect(save).toHaveBeenCalledTimes(1);
+    click('使用最新资料');
+    expect(screen.getByLabelText('姓名')).toHaveValue('已更新的姓名');
+    click('保存资料');
+    await screen.findByText('个人资料已更新');
+    expect(save).toHaveBeenLastCalledWith('current', 4, { research_direction: '凝聚态' });
+  });
+
+  it('protects nonempty common fields and drafts while allowing custom identities and optional clears', async () => {
+    vi.mocked(accountApi.load).mockResolvedValueOnce({ ...latest, shared_profile: { ...shared, city: '北京' } });
+    const save = vi.spyOn(accountApi, 'editShared').mockResolvedValueOnce(latest);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await start();
+    fill('姓名', ' ');
+    click('保存资料');
+    expect(await screen.findByRole('alert')).toHaveTextContent('姓名已填写，不能清空');
+    expect(save).not.toHaveBeenCalled();
+    fill('姓名', '林舟');
+    fireEvent.click(screen.getByText('职业与身份'));
+    fill('所在城市', '');
+    click('学生');
+    fill('自定义身份', '助教');
+    click('添加');
+    click('取消');
+    click('退出登录');
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(tokenManager.get()).toBe('current');
+    click('保存资料');
+    await screen.findByText('个人资料已更新');
+    expect(save).toHaveBeenCalledWith('current', 4, { city: '', identities: ['研究助理', '学生', '助教'] });
+  });
+
+  it('signs out on expired credentials without retaining the profile', async () => {
+    vi.spyOn(accountApi, 'editShared').mockRejectedValue(new AuthApiError('已过期', 401));
+    await start();
+    fill('姓名', '过期草稿');
+    click('保存资料');
+    await screen.findByText('欢迎回来');
+    expect(tokenManager.get()).toBeNull();
+    expect(screen.queryByText('过期草稿')).toBeNull();
   });
 });

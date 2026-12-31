@@ -20,7 +20,16 @@ export interface Profile {
   sso_enabled: boolean;
 }
 
-export type Account = Profile & { connections: Connection[] };
+export type SharedTextField =
+  | 'real_name' | 'organization' | 'major' | 'research_direction'
+  | 'department' | 'education_stage' | 'major_code' | 'supervisor' | 'discipline_field'
+  | 'research_interest' | 'postdoc_station' | 'major_research_direction'
+  | 'city' | 'job_position' | 'professional_title_level' | 'specific_title'
+  | 'identity_description' | 'bio' | 'personal_introduction';
+
+export type SharedProfile = Partial<Record<SharedTextField, string | null>> & { identities: string[] };
+export type SharedChanges = Partial<Record<SharedTextField, string>> & { identities?: string[] };
+export type Account = Profile & { connections: Connection[]; shared_profile: SharedProfile };
 
 async function request<T>(token: string, path = '', body?: object): Promise<T> {
   if (tokenManager.get() !== token) throw new AuthApiError('登录状态已变更', 401);
@@ -38,6 +47,8 @@ export const accountApi = {
   load: (token: string) => request<Account>(token),
   edit: (token: string, field: 'username' | 'email', value: string, expected_version: number) =>
     request<Profile>(token, '/profile', { field, value, expected_version }),
+  editShared: (token: string, expected_version: number, changes: SharedChanges) =>
+    request<Account>(token, '/shared-profile', { expected_version, changes }),
   send: (token: string, phone: string, password: string, captcha_verify_param?: string) =>
     request<{ retry_after: number }>(token, '/phone/code', { phone, password, captcha_verify_param }),
   change: (token: string, phone: string, code: string, expected_version: number) =>

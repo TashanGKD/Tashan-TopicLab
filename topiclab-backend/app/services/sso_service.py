@@ -372,6 +372,30 @@ def validate_session(client_id: str, client_secret: str, token: str) -> dict:
         return {'active': True, 'user': _identity(u), 'expires_at': record['expires_at']}
 
 
+def lock_profile_phone(db, phone):
+    """Keep the same transaction lock order as profile sync and phone changes."""
+    if phone and db.bind.dialect.name == 'postgresql':
+        db.execute(text('SELECT pg_advisory_xact_lock(:key)'),
+            {'key': int.from_bytes(hashlib.sha256(phone.encode()).digest()[:8], 'big', signed=True)})
+
+
+def record_profile_source(db, uid, phone, changes, profile_source, event):
+    """Record each shared field in the same transaction as its versioned update."""
+    from app.services import profile_hub_service as hub
+
+    stamp = datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
+    for field, value in changes.items():
+        if field not in hub.PROFILE_FIELDS or not isinstance(value,str) or not value.strip():
+            continue
+        if phone:
+            hub.upsert_candidate(db,user_id=uid,source_system=profile_source,source_user_id=event,
+                field=field,value=value.strip(),source_updated_at=stamp,batch_id=event[:32],phone=phone,phone_verified=True)
+        db.execute(text('''INSERT INTO profile_hub_provenance(owner_key,field,source,source_updated_at,adopted_at)
+            VALUES (:owner,:field,:source,:stamp,:now) ON CONFLICT(owner_key,field)
+            DO UPDATE SET source=:source,source_updated_at=:stamp,candidate_id=NULL,adopted_at=:now'''),
+            {'owner':'central:'+str(uid),'field':field,'source':profile_source,'stamp':stamp,'now':int(time.time())})
+
+
 def update_profile(client_id, client_secret, token, expected_version, request_key, changes, context_hash='', *, profile_source='tashan-world'):
     from app.services import profile_hub_service as hub
 
@@ -381,9 +405,7 @@ def update_profile(client_id, client_secret, token, expected_version, request_ke
         u, record = _session_user(db, client_id, client_secret, token)
         uid = u['id']
         phone = hub.normalize_phone(u.get('phone'))
-        if phone and db.bind.dialect.name == 'postgresql':
-            db.execute(text('SELECT pg_advisory_xact_lock(:key)'),
-                {'key': int.from_bytes(hashlib.sha256(phone.encode()).digest()[:8], 'big', signed=True)})
+        lock_profile_phone(db, phone)
         # A phone change or disconnect may have invalidated the session while
         # this writer waited. Recheck under the same lock used for disconnect.
         _lock_connection(db, uid, client_id)
@@ -415,18 +437,8 @@ def update_profile(client_id, client_secret, token, expected_version, request_ke
                 VALUES (:cid,:uid,:key,:hash,:version)'''),dict(cid=client_id,uid=uid,key=request_key,hash=request_hash,version=applied))
             # Every SSO editor shares these profile fields, including the
             # original endpoint. Retries retain the first write's freshness.
-            stamp = datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
             event = digest(client_id+':'+str(uid)+':'+request_key)
-            for field, value in changes.items():
-                if field not in hub.PROFILE_FIELDS or not isinstance(value,str) or not value.strip():
-                    continue
-                if phone:
-                    hub.upsert_candidate(db,user_id=uid,source_system=profile_source,source_user_id=event,
-                        field=field,value=value.strip(),source_updated_at=stamp,batch_id=event[:32],phone=phone,phone_verified=True)
-                db.execute(text('''INSERT INTO profile_hub_provenance(owner_key,field,source,source_updated_at,adopted_at)
-                    VALUES (:owner,:field,:source,:stamp,:now) ON CONFLICT(owner_key,field)
-                    DO UPDATE SET source=:source,source_updated_at=:stamp,candidate_id=NULL,adopted_at=:now'''),
-                    {'owner':'central:'+str(uid),'field':field,'source':profile_source,'stamp':stamp,'now':int(time.time())})
+            record_profile_source(db, uid, phone, changes, profile_source, event)
         return {'active':True,'user':_identity(_user(db,uid)),'expires_at':record['expires_at'],'applied_version':applied}
 
 
