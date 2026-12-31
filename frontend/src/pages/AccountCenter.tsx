@@ -232,10 +232,13 @@ function Dashboard({ token, onChanged, onDirty }: {
     </section>
     {data.shared_profile && <SharedProfileSection token={token} account={data} disabled={!!edit} editing={edit === 'shared'}
       onOpen={() => open('shared')} onClose={() => open()} onDirty={onDirty}
-      onUpdate={setData} onSaved={() => { open(); setMessage('个人资料已更新'); }} />}
+      onUpdate={updated => setData(updated.id === data.id
+        ? { account_history: data.account_history, ...updated }
+        : updated)}
+      onSaved={() => { open(); setMessage('个人资料已更新'); }} />}
     <section className="account-box" aria-label="关联网站">
       <h2>关联网站 <span>{linked}</span></h2>
-      <p>他山世界与统一认证共用账号。其他网站可单独解绑，解绑后会保留站内数据。</p>
+      <p>他山世界与统一认证共用账号。已授权的网站可单独解绑，解绑后会保留站内数据。</p>
       {!data.sso_enabled && <p className="account-warning">此账号的跨站登录已停用。</p>}
       <div className="account-item account-row">
         <div className="account-site">
@@ -272,8 +275,38 @@ function Dashboard({ token, onChanged, onDirty }: {
           </form>}
         </div>;
       })}
+      <AccountHistory history={data.account_history} />
     </section>
   </>;
+}
+
+function AccountHistory({ history }: { history: Account['account_history'] }) {
+  if (!Array.isArray(history)) return null;
+  const services = ([
+    ['openbrain', 'OpenBrain'],
+    ['org_builder', 'AI 组织构建器'],
+  ] as const).filter(([id]) => history.includes(id));
+  const watcha = history.includes('watcha');
+  if (!services.length && !watcha) return null;
+  return <section className="account-item" aria-label="其他账号记录">
+    <div className="account-row">
+      <div>
+        <h3>其他账号记录</h3>
+        <p>以下记录不计入关联网站数量。{services.length > 0 && '历史记录不代表当前授权。'}</p>
+      </div>
+    </div>
+    {services.map(([id, name]) => (
+      <div className="account-item account-site account-row" key={id}>
+        <div><strong>{name}</strong><span>历史共用账号</span></div>
+      </div>
+    ))}
+    {watcha && <div className="account-item account-site account-row">
+      <div>
+        <strong>观猹（Watcha）</strong><span>外部登录来源</span>
+        <p>你曾使用观猹登录他山世界。</p>
+      </div>
+    </div>}
+  </section>;
 }
 
 function PhoneEditor({ token, busy, setBusy, fail, clear }: {

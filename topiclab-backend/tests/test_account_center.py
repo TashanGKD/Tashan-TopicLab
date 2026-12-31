@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.api import admin, auth, sso
-from app.services import profile_hub_service as hub, sso_service as service
+from app.services import account_center, profile_hub_service as hub, sso_service as service
 from app.storage.database import postgres_client as db
 
 BASE = "/auth/sso/account"
@@ -54,6 +54,44 @@ def test_only_real_person_sessions_and_no_secret_echo(account):
     assert client.get(BASE).status_code == 403
     assert client.post(SHARED, json=dict(expected_version=1, changes={"city": "Test"})).status_code == 403
     assert client.post(BASE + "/profile", json=dict(field="email", value="test@example.org", expected_version=1)).status_code == 403
+
+
+def test_history_is_personal_and_does_not_create_grants(account):
+    client, uid, _ = account
+    assert client.get(BASE).json()["account_history"] == []
+    with db.get_db_session() as session:
+        session.execute(text("""INSERT INTO oauth_accounts(user_id,provider,provider_user_id)
+            VALUES (:uid,'watcha',:opaque)"""), {"uid": uid, "opaque": secrets.token_hex()})
+    data = client.get(BASE).json()
+    assert data["account_history"] == ["watcha"]
+    assert data["connections"] == []
+    assert "provider_user_id" not in data
+
+
+@pytest.mark.skipif(os.environ["DATABASE_URL"].startswith("sqlite"), reason="Optional PostgreSQL schemas")
+def test_only_verified_historical_owners(account, monkeypatch):
+    _, uid, _ = account
+    with db.get_db_session() as session:
+        # Test tables and schemas exist only inside this transaction.
+        name = "history_test_" + secrets.token_hex(8)
+        monkeypatch.setattr(account_center, "_HISTORY_SOURCES", {
+            "openbrain": (name,), "org_builder": ("missing_table", name),
+        })
+        for schema in ("openbrain", "org_builder"):
+            session.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+            session.execute(text(f"CREATE TABLE {schema}.{name}(user_id INT, created_at TIMESTAMPTZ)"))
+            session.execute(text(f"""INSERT INTO {schema}.{name} VALUES
+                (:uid, '1970-01-01'), (:other, NOW())"""), dict(uid=uid, other=uid + 1))
+        assert account_center._account_history(session, uid) == []
+        for schema in ("openbrain", "org_builder"):
+            session.execute(text(f"INSERT INTO {schema}.{name} VALUES (:uid, NOW()), (:uid, NOW())"), dict(uid=uid))
+        assert account_center._account_history(session, uid) == ["openbrain", "org_builder"]
+        session.execute(text(f"ALTER TABLE openbrain.{name} ALTER user_id TYPE TEXT"))
+        assert account_center._account_history(session, uid) == ["org_builder"]
+        session.execute(text("UPDATE users SET handle='npc-example',phone='npc_01_example' WHERE id=:uid"),
+                        dict(uid=uid))
+        assert account_center._account_history(session, uid) == []
+        session.rollback()
 
 
 def _connected_site(uid):

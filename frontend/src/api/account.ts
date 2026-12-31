@@ -29,7 +29,11 @@ export type SharedTextField =
 
 export type SharedProfile = Partial<Record<SharedTextField, string | null>> & { identities: string[] };
 export type SharedChanges = Partial<Record<SharedTextField, string>> & { identities?: string[] };
-export type Account = Profile & { connections: Connection[]; shared_profile: SharedProfile };
+export type Account = Profile & {
+  connections: Connection[];
+  shared_profile: SharedProfile;
+  account_history?: ('openbrain' | 'org_builder' | 'watcha')[];
+};
 
 async function request<T>(token: string, path = '', body?: object): Promise<T> {
   if (tokenManager.get() !== token) throw new AuthApiError('登录状态已变更', 401);
