@@ -53,6 +53,8 @@ export const accountApi = {
     request<{ retry_after: number }>(token, '/phone/code', { phone, password, captcha_verify_param }),
   change: (token: string, phone: string, code: string, expected_version: number) =>
     request(token, '/phone', { phone, code, expected_version }),
+  changePassword: (token: string, current_password: string, new_password: string, expected_version: number) =>
+    request<{ ok: boolean }>(token, '/password', { current_password, new_password, expected_version }),
   connect: (token: string, client_id: string, linked: boolean) =>
     request(token, '/connection', { client_id, linked }),
 };

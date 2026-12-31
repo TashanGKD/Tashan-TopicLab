@@ -255,6 +255,8 @@ def _session_admin_flag(user_id: int, phone: str, phone_version: int) -> bool | 
     if phone:
         user = _get_dev_user(phone) if not DATABASE_CONFIGURED else None
         if user:
+            if user.get("phone_version", 0) != phone_version:
+                return None
             return _is_admin_identity(user.get("id"), phone, bool(user.get("is_admin")))
     return _is_admin_identity(user_id, phone)
 
@@ -2208,6 +2210,9 @@ def _clear_reset_failures(phone: str) -> None:
 @router.post("/reset-password")
 async def reset_password(req: ResetPasswordRequest):
     """通过手机短信验证码重置密码。"""
+    from app.services.account_phone import invalidate_sessions
+    if not req.new_password.strip() or len(req.new_password.encode()) > 72:
+        raise HTTPException(422, "新密码不能为空白，且不能超过 72 字节")
     if DATABASE_CONFIGURED:
         with get_db_session() as session:
             # 检查失败次数（DB 模式：从 verification_codes 失败记录推断；简化实现：用内存计数）
@@ -2241,9 +2246,16 @@ async def reset_password(req: ResetPasswordRequest):
                 text("UPDATE users SET password = :password WHERE phone = :phone RETURNING id"),
                 {"password": hashed, "phone": req.phone}
             )
-            if not result.fetchone():
+            account = result.fetchone()
+            if not account:
                 raise HTTPException(status_code=400, detail="该手机号未注册")
 
+            # A concurrent credential change may already have consumed this proof.
+            if not session.execute(text("""DELETE FROM verification_codes
+                    WHERE id=:id AND phone=:phone AND type='reset_password' RETURNING id"""),
+                    {"id": row[0], "phone": req.phone}).first():
+                raise HTTPException(400, "验证码已失效，请重新获取")
+            invalidate_sessions(session, account[0])
             # 删除已使用的验证码（防重放）
             session.execute(
                 text("DELETE FROM verification_codes WHERE phone = :phone AND type = 'reset_password'"),
@@ -2270,6 +2282,7 @@ async def reset_password(req: ResetPasswordRequest):
         # 更新密码 + 删除验证码
         hashed = bcrypt.hashpw(req.new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         user["password"] = hashed
+        user["phone_version"] = user.get("phone_version", 0) + 1
         _dev_codes.pop(f"{req.phone}:reset_password", None)
         _clear_reset_failures(req.phone)
 

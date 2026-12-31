@@ -142,7 +142,8 @@ class Enabled(BaseModel):
 async def authorize(req: AuthorizeRequest, user=Depends(get_current_user)):
     if user.get('auth_type') != 'jwt':
         raise HTTPException(403, '请使用用户账号登录')
-    return await run_in_threadpool(service.authorize, int(user['sub']), req.client_id, req.redirect_uri, req.code_challenge)
+    return await run_in_threadpool(service.authorize, int(user['sub']), req.client_id, req.redirect_uri,
+                                   req.code_challenge, session_version=user.get('phone_version', 0))
 
 
 @router.post('/sso/email')
@@ -222,6 +223,13 @@ class AccountEdit(BaseModel):
     value: str = Field(min_length=1, max_length=180)
 
 
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str = Field(min_length=1, max_length=256, repr=False)
+    new_password: str = Field(min_length=8, max_length=72, repr=False)
+    expected_version: int = Field(ge=1, le=9007199254740990, strict=True)
+
+
 class PhoneCodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     phone: str = Field(pattern=r"^1[3-9][0-9]{9}$")
@@ -242,7 +250,7 @@ class ConnectionRequest(BaseModel):
     linked: bool = Field(strict=True)
 
 
-def account_user(credentials=Depends(auth.security)) -> int:
+def account_claims(credentials=Depends(auth.security)) -> dict:
     # Only local person sessions. Never forward account credentials to an external verifier.
     claims = credentials and auth.verify_jwt_token(credentials.credentials)
     if not claims:
@@ -250,7 +258,18 @@ def account_user(credentials=Depends(auth.security)) -> int:
     user = auth.verified_session(claims)
     if not user or user.get("auth_type") != "jwt":
         raise HTTPException(401, "登录已过期，请重新登录")
+    return user
+
+
+def account_user(user=Depends(account_claims)) -> int:
     return int(user["sub"])
+
+
+@router.post("/sso/account/password")
+def change_password(req: PasswordChangeRequest, user=Depends(account_claims)):
+    account_center.change_password(int(user["sub"]), user.get("phone_version", 0),
+                                   req.current_password, req.new_password, req.expected_version)
+    return {"ok": True}
 
 
 @router.get("/sso/account")

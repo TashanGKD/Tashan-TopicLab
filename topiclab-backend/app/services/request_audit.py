@@ -50,6 +50,7 @@ _SENSITIVE_KEYS = {
     "token",
 }
 _SENSITIVE_QUERY_KEY_FRAGMENTS = {
+    "password",
     "credential",
     "expires",
     "keyid",

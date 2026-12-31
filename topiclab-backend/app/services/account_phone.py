@@ -158,6 +158,12 @@ def _replace(db, account, phone, expected_version):
         WHERE user_id IS NULL AND phone=:old"""), params)
     db.execute(text("DELETE FROM verification_codes WHERE phone IN (:old,:phone)"), params)
     db.execute(text("DELETE FROM account_phone_codes WHERE user_id=:uid"), params)
+    invalidate_sessions(db, account.id)
+
+
+def invalidate_sessions(db, uid: int):
+    """Rotate local JWT and SSO generations together with a credential change."""
+    params = {"uid": uid}
     db.execute(text("""INSERT INTO account_phone_versions(user_id,version) VALUES (:uid,1)
         ON CONFLICT(user_id) DO UPDATE SET version=account_phone_versions.version+1"""), params)
     # Stale sessions and outstanding authorization codes both carry the old policy version.
