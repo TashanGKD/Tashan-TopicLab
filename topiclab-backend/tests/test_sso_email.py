@@ -58,6 +58,9 @@ def test_save_authorize_and_exchange_without_otp(flow):
     assert r.json()["detail"] == {"code": "EMAIL_REQUIRED", "email": "", "profile_version": 1}
     assert not letters
     assert post("email", email=address.replace("example.org", "EXAMPLE.ORG")).json() == {"ok": True}
+    with get_db_session() as db:
+        assert db.execute(text("""SELECT source_updated_at FROM profile_hub_provenance
+            WHERE owner_key=:key AND field='email'"""), {"key": f"central:{uid}"}).scalar()
     assert len(letters) == 1
     dest, kind, subject, content = letters[0]
     assert (dest, kind, subject) == (address, "welcome", "欢迎来到他山")

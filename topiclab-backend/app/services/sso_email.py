@@ -65,7 +65,7 @@ def normalize(raw: str) -> str:
 
 
 def save_contact(uid, req):
-    from app.services.sso_service import _client, _user
+    from app.services.sso_service import _client, _user, record_profile_source
 
     address = normalize(req.email)
     with get_db_session() as db:
@@ -82,6 +82,7 @@ def save_contact(uid, req):
                              dict(uid=uid, email=address, version=req.profile_version)).scalar()
         if not written:
             raise HTTPException(409, "统一资料已更新，请重新确认")
+        record_profile_source(db, uid, None, {"email": address}, "tashan-world", None)
     return address
 
 

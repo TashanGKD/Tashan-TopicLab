@@ -290,13 +290,21 @@ def set_connection(user_id: int, client_id: str, linked: bool) -> dict:
     return {'ok': True, 'linked': linked, 'recheck_seconds': RECHECK_SECONDS}
 
 
-def authorize(user_id: int, client_id: str, redirect_uri: str, code_challenge: str) -> dict:
+def authorize(user_id: int, client_id: str, redirect_uri: str, code_challenge: str,
+              *, session_version: int | None = None) -> dict:
     with get_db_session() as db:
         c = _client(db, client_id)
         if redirect_uri != c['redirect_uri']:
             raise HTTPException(400, '回调地址不属于该网站')
         _require_link_allowed(db, user_id, client_id)
         u = _user(db, user_id)
+        # Read policy first. A later credential change invalidates the code
+        # even if the request had already passed JWT authentication.
+        if session_version is not None:
+            current = db.execute(text("SELECT version FROM account_phone_versions WHERE user_id=:uid"),
+                                 {"uid": user_id}).scalar() or 0
+            if current != session_version:
+                raise HTTPException(401, "登录已过期，请重新登录")
         sso_email.require_contact(db, c, u)
         now = int(time.time())
         code = secrets.token_urlsafe(32)
@@ -385,9 +393,13 @@ def record_profile_source(db, uid, phone, changes, profile_source, event):
 
     stamp = datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
     for field, value in changes.items():
-        if field not in hub.PROFILE_FIELDS or not isinstance(value,str) or not value.strip():
+        # Event hubs use two extra timestamps on this same profile row.
+        # Keep those values out of the general phone lookup candidate pool.
+        if field not in (*hub.PROFILE_FIELDS, "department", "email") or not isinstance(value, str):
             continue
-        if phone:
+        if field in hub.PROFILE_FIELDS and not value.strip():
+            continue
+        if phone and field in hub.PROFILE_FIELDS:
             hub.upsert_candidate(db,user_id=uid,source_system=profile_source,source_user_id=event,
                 field=field,value=value.strip(),source_updated_at=stamp,batch_id=event[:32],phone=phone,phone_verified=True)
         db.execute(text('''INSERT INTO profile_hub_provenance(owner_key,field,source,source_updated_at,adopted_at)

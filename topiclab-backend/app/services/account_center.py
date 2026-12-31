@@ -1,11 +1,14 @@
 """Self-service account fields shared with the existing SSO profile."""
 import json
 import re
+import time
+
+import bcrypt
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from app.services import profile_hub_service as hub, sso_email, sso_service
+from app.services import account_phone, profile_hub_service as hub, sso_email, sso_service
 from app.storage.database.postgres_client import get_db_session
 
 
@@ -62,6 +65,8 @@ def edit(uid: int, expected_version: int, field: str, value: str) -> dict:
             raise HTTPException(409, "资料已在其他页面更新，请刷新后重试")
         if field == "username":
             db.execute(text("UPDATE users SET username=:value WHERE id=:uid"), args)
+        else:
+            sso_service.record_profile_source(db, uid, None, {"email": value}, "tashan-world", None)
         return _profile(db, uid)
 
 
@@ -112,3 +117,40 @@ def edit_shared(uid: int, expected_version: int, changes: dict) -> dict:
         event = sso_service.digest(f"account-center:{uid}:{expected_version}")
         sso_service.record_profile_source(db, uid, phone, changed, "tashan-world", event)
         return _profile(db, uid)
+
+
+def change_password(uid: int, session_version: int, current: str, new: str, expected_version: int):
+    if not new.strip() or len(new) < 8 or len(new.encode()) > 72:
+        raise HTTPException(422, "新密码至少 8 个字符，不能全为空白或超过 72 字节")
+    if current == new:
+        raise HTTPException(400, "新密码不能与当前密码相同")
+
+    # Share the current-password attempt budget with phone replacement.
+    # Commit the reservation before verification and do expensive hashing outside locks.
+    with get_db_session() as db:
+        account = db.execute(text("""SELECT u.password, u.phone FROM users u
+            LEFT JOIN account_phone_versions v ON v.user_id=u.id
+            WHERE u.id=:uid AND u.is_guest=false AND COALESCE(v.version,0)=:generation"""),
+            dict(uid=uid, generation=session_version)).first()
+        if not account:
+            raise HTTPException(403, "请使用本人正式账号重新登录")
+        account_phone._limit(db, f"password:{uid}", int(time.time()), 600)
+    try:
+        valid = bcrypt.checkpw(current.encode(), account.password.encode())
+    except (ValueError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise HTTPException(400, "当前密码不正确")
+    hashed = bcrypt.hashpw(new.encode(), bcrypt.gensalt()).decode()
+    with get_db_session() as db:
+        params = dict(uid=uid, version=expected_version, phone=account.phone, old=account.password, new=hashed)
+        # Same lock order as phone replacement. One concurrent writer can succeed.
+        db.execute(text("INSERT INTO user_profiles(user_id) VALUES (:uid) ON CONFLICT(user_id) DO NOTHING"), params)
+        if not db.execute(text("""UPDATE user_profiles SET version=version+1
+                WHERE user_id=:uid AND version=:version RETURNING version"""), params).first():
+            raise HTTPException(409, "统一资料已更新，请刷新后重试")
+        if not db.execute(text("""UPDATE users SET password=:new
+                WHERE id=:uid AND phone=:phone AND password=:old AND is_guest=false RETURNING id"""), params).first():
+            raise HTTPException(409, "账号信息已变化，请重新验证")
+        db.execute(text("DELETE FROM verification_codes WHERE phone=:phone AND type='reset_password'"), params)
+        account_phone.invalidate_sessions(db, uid)

@@ -9,18 +9,25 @@ import SharedProfileSection from './SharedProfileSection';
 import './AccountCenter.css';
 
 const login = '/sso/login?next=/sso/account';
+const passwordFailure = '暂时无法确认密码修改结果，请稍后再试';
 const labels = { username: '昵称', phone: '手机号', email: '通知邮箱' };
 type Field = keyof typeof labels;
+type Editor = Field | Connection | 'shared' | 'password';
+type LoginChange = 'phone' | 'password';
 type ErrorHandler = (error: unknown) => void;
 
 export default function AccountCenter() {
   const [token, setToken] = useState(tokenManager.get);
-  const [changed, setChanged] = useState(false);
+  const [changed, setChanged] = useState<LoginChange>();
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
     const previous = document.title;
     document.title = '用户中心 · 他山统一认证';
-    const sync = () => setToken(tokenManager.get());
+    const sync = () => {
+      const next = tokenManager.get();
+      if (next) setChanged(undefined);
+      setToken(next);
+    };
     window.addEventListener('storage', sync);
     window.addEventListener('auth-change', sync);
     window.addEventListener('pageshow', sync);
@@ -44,13 +51,13 @@ export default function AccountCenter() {
             if (!dirty || window.confirm('个人资料尚未保存，确定退出登录吗？')) clearAuthSession();
           }}>退出登录</button>}
         </header>
-        {token ? <Dashboard key={token} token={token} onDirty={setDirty} onChanged={() => {
-          setChanged(true);
+        {token ? <Dashboard key={token} token={token} onDirty={setDirty} onChanged={field => {
+          setChanged(field);
           clearAuthSession();
         }} /> : (
           <section className="account-box" role="status">
-            <h1>手机号已换绑</h1>
-            <p>原有登录已失效，请用新手机号和原密码重新登录。</p>
+            <h1>{changed === 'password' ? '密码已修改' : '手机号已换绑'}</h1>
+            <p>{changed === 'password' ? '原有登录已失效，请用新密码重新登录。' : '原有登录已失效，请用新手机号和原密码重新登录。'}</p>
             <Link to={login} replace>重新登录 →</Link>
           </section>
         )}
@@ -60,10 +67,10 @@ export default function AccountCenter() {
 }
 
 function Dashboard({ token, onChanged, onDirty }: {
-  token: string; onChanged: () => void; onDirty: (dirty: boolean) => void;
+  token: string; onChanged: (field: LoginChange) => void; onDirty: (dirty: boolean) => void;
 }) {
   const [data, setData] = useState<Account>();
-  const [edit, setEdit] = useState<Field | Connection | 'shared'>();
+  const [edit, setEdit] = useState<Editor>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -74,6 +81,16 @@ function Dashboard({ token, onChanged, onDirty }: {
     if (e instanceof AuthApiError && e.status === 401) {
       clearAuthSession();
       return;
+    }
+    // Password requests must never echo a response body or submitted fields.
+    if (edit === 'password') {
+      const status = e instanceof AuthApiError ? e.status : 0;
+      if (status === 400) return setError('请检查当前密码，并确保新密码与当前密码不同');
+      if (status === 403) return setError('请使用本人正式账号重新登录');
+      if (status === 409) return setError('账号信息已变化，请刷新资料后重试');
+      if (status === 422) return setError('请检查新密码是否符合要求');
+      if (status === 429) return setError('尝试次数过多，请稍后再试');
+      return setError(passwordFailure);
     }
     setError(e instanceof Error ? e.message : '操作失败，请重试');
   }
@@ -86,7 +103,7 @@ function Dashboard({ token, onChanged, onDirty }: {
     return () => { current = false; };
   }, [token, attempt]);
 
-  function open(target?: Field | Connection | 'shared') {
+  function open(target?: Editor) {
     setError('');
     setMessage('');
     setEdit(target);
@@ -114,7 +131,20 @@ function Dashboard({ token, onChanged, onDirty }: {
         notice = edit.linked ? '已解除关联' : '已允许重新登录，请前往该网站登录';
       } else if (edit === 'phone') {
         await accountApi.change(token, String(form.get('phone')), String(form.get('code')), data.version);
-        if (tokenManager.get() === token) onChanged();
+        if (tokenManager.get() === token) onChanged(edit);
+        return;
+      } else if (edit === 'password') {
+        const current = String(form.get('current_password') ?? '');
+        const next = String(form.get('new_password') ?? '');
+        if (!current) return setError('请填写当前登录密码');
+        if (!next.trim() || Array.from(next).length < 8) return setError('新密码至少需要 8 个字符，不能全为空格');
+        if (new TextEncoder().encode(next).length > 72) return setError('新密码不能超过 72 个字节');
+        if (next === current) return setError('新密码不能与当前密码相同');
+        if (next !== form.get('confirm_password')) return setError('两次输入的新密码不一致');
+        const result = await accountApi.changePassword(token, current, next, data.version);
+        if (tokenManager.get() !== token) return;
+        if (result?.ok !== true) return setError(passwordFailure);
+        onChanged(edit);
         return;
       } else {
         const profile = await accountApi.edit(token, edit, String(form.get('value')).trim(), data.version);
@@ -178,6 +208,26 @@ function Dashboard({ token, onChanged, onDirty }: {
           </form>}
         </div>;
       })}
+      <div className="account-item">
+        <div className="account-row">
+          <span className="account-label">登录密码</span>
+          {edit !== 'password' && <button aria-label="修改密码" disabled={!!edit} onClick={() => open('password')}>修改</button>}
+        </div>
+        {edit === 'password' && <form className="account-edit" method="post" onSubmit={save}>
+          <p>修改后需用新密码重新登录，关联网站也需要重新登录。</p>
+          <label htmlFor="account-current-password">当前登录密码</label>
+          <AuthPasswordInput unified autoFocus required id="account-current-password" name="current_password"
+            aria-label="当前登录密码" autoComplete="current-password" disabled={busy} />
+          <label htmlFor="account-new-password">新密码</label>
+          <AuthPasswordInput unified required id="account-new-password" name="new_password" aria-label="新密码"
+            autoComplete="new-password" disabled={busy} aria-describedby="account-password-help" />
+          <p id="account-password-help">至少 8 个字符，最多 72 个字节。一个汉字通常占 3 个字节。</p>
+          <label htmlFor="account-confirm-password">确认新密码</label>
+          <AuthPasswordInput unified required id="account-confirm-password" name="confirm_password"
+            aria-label="确认新密码" autoComplete="new-password" disabled={busy} />
+          {actions('确认修改密码')}
+        </form>}
+      </div>
     </section>
     {data.shared_profile && <SharedProfileSection token={token} account={data} disabled={!!edit} editing={edit === 'shared'}
       onOpen={() => open('shared')} onClose={() => open()} onDirty={onDirty}

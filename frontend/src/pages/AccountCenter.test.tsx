@@ -103,6 +103,103 @@ describe('统一认证用户中心', () => {
   });
 });
 
+describe('修改登录密码', () => {
+  const current = ' old-fixture ';
+  const next = ' new-fixture ';
+  async function start() {
+    open();
+    await screen.findByText('小林');
+    click('修改密码');
+    fill('当前登录密码', current);
+  }
+  function submit(password: string, confirmation = password) {
+    fill('新密码', password);
+    fill('确认新密码', confirmation);
+    click('确认修改密码');
+  }
+
+  it('posts only the credentials and version, then clears the session and offers sign-in', async () => {
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+    await start();
+    expect(screen.getByLabelText('当前登录密码')).toHaveAttribute('autocomplete', 'current-password');
+    expect(screen.getByLabelText('新密码')).toHaveAttribute('autocomplete', 'new-password');
+    expect(screen.getByLabelText('确认新密码')).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('button', { name: '编辑个人资料' })).toBeDisabled();
+    submit(next);
+    await screen.findByText('密码已修改');
+    expect(request).toHaveBeenCalledTimes(1);
+    const [url, options] = request.mock.calls[0];
+    expect(url).toBe('/api/auth/sso/account/password');
+    expect(options).toMatchObject({ method: 'POST', cache: 'no-store',
+      headers: { Authorization: 'Bearer current', 'Content-Type': 'application/json' } });
+    expect(JSON.parse(String(options?.body))).toEqual({ current_password: current, new_password: next, expected_version: 2 });
+    expect(screen.getByRole('link', { name: /重新登录/ })).toHaveAttribute('href', '/sso/login?next=/sso/account');
+    expect(tokenManager.get()).toBeNull();
+    expect(tokenManager.getUser()).toBeNull();
+    expect(screen.queryByLabelText('当前登录密码')).toBeNull();
+  });
+
+  it('counts code points and UTF-8 bytes, checks confirmation and discards cancelled secrets', async () => {
+    const change = vi.spyOn(accountApi, 'changePassword').mockResolvedValue({ ok: true });
+    await start();
+    submit('🪐'.repeat(7));
+    expect(screen.getByRole('alert')).toHaveTextContent('至少需要 8 个字符');
+    submit(' '.repeat(10));
+    expect(screen.getByRole('alert')).toHaveTextContent('不能全为空格');
+    submit('云'.repeat(24) + 'a');
+    expect(screen.getByRole('alert')).toHaveTextContent('不能超过 72 个字节');
+    submit(current);
+    expect(screen.getByRole('alert')).toHaveTextContent('不能与当前密码相同');
+    submit(next, next.trim());
+    expect(screen.getByRole('alert')).toHaveTextContent('两次输入的新密码不一致');
+    click('取消');
+    expect(change).not.toHaveBeenCalled();
+    click('修改密码');
+    expect(screen.getByLabelText('当前登录密码')).toHaveValue('');
+    expect(screen.getByLabelText('新密码')).toHaveValue('');
+    expect(screen.getByLabelText('确认新密码')).toHaveValue('');
+    fill('当前登录密码', current);
+    submit('云'.repeat(24));
+    await screen.findByText('密码已修改');
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  it('never echoes credential errors and signs out only on confirmed success or expired credentials', async () => {
+    vi.spyOn(accountApi, 'changePassword')
+      .mockRejectedValueOnce(new AuthApiError(current, 400))
+      .mockRejectedValueOnce(new AuthApiError(current, 403))
+      .mockRejectedValueOnce(new AuthApiError(next, 409))
+      .mockRejectedValueOnce(new AuthApiError(next, 422))
+      .mockRejectedValueOnce(new AuthApiError(next, 429))
+      .mockResolvedValueOnce({ ok: false })
+      .mockRejectedValueOnce(new AuthApiError('过期', 401));
+    await start();
+    for (const hint of ['请检查当前密码', '请使用本人正式账号重新登录', '账号信息已变化',
+      '请检查新密码是否符合要求', '尝试次数过多', '暂时无法确认密码修改结果']) {
+      submit(next);
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(hint));
+      expect(document.body.textContent).not.toContain('fixture');
+      expect(JSON.stringify(localStorage)).not.toContain('fixture');
+      expect(tokenManager.get()).toBe('current');
+    }
+    submit(next);
+    await screen.findByText('欢迎回来');
+    expect(tokenManager.get()).toBeNull();
+  });
+
+  it('does not clear a replacement session after a late response', async () => {
+    const change = vi.spyOn(accountApi, 'changePassword').mockImplementation(async () => {
+      tokenManager.set('replacement');
+      return { ok: true };
+    });
+    await start();
+    submit('🪐'.repeat(8));
+    await waitFor(() => expect(screen.getByRole('button', { name: '确认修改密码' })).toBeEnabled());
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(tokenManager.get()).toBe('replacement');
+  });
+});
+
 describe('共享个人资料', () => {
   const latest = { ...profile, version: 4, connections: [site], shared_profile: {
     ...shared, real_name: '已更新的姓名', major: '物理', identities: ['博士研究生'],

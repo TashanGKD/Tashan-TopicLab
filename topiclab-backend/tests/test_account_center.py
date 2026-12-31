@@ -183,3 +183,99 @@ def test_login_after_phone_change_issues_new_session(account, monkeypatch):
     client.headers["Authorization"] = "Bearer " + fresh["token"]
     current = client.get(BASE).json()
     assert current["id"] == uid and current["phone"] == target and current["version"] == 2
+
+
+def test_contact_source_without_extra_candidate_values(account):
+    client, uid, _ = account
+    site = _connected_site(uid)
+    assert client.post(BASE + "/profile", json=dict(field="email", value="new@example.org", expected_version=1)).is_success
+    assert client.post(SHARED, json=dict(expected_version=2, changes={"department": "新院系"})).is_success
+    with db.get_db_session() as session:
+        def stamps():
+            return dict(session.execute(text("""SELECT field,source_updated_at FROM profile_hub_provenance
+                WHERE owner_key=:key"""), {"key": f"central:{uid}"}).all())
+        before = stamps()
+        assert set(before) == {"email", "department"} and all(before.values())
+        assert not session.execute(text("SELECT 1 FROM profile_hub_candidates WHERE user_id=:uid"),
+                                   {"uid": uid}).first()
+    service.update_profile(*site, 3, "edit-dept", {"department": "另一个院系"})
+    with db.get_db_session() as session:
+        after = stamps()
+        assert after["department"] > before["department"] and after["email"] == before["email"]
+
+
+def test_change_password_revokes_sessions_and_pending_codes(account, monkeypatch):
+    from fastapi import HTTPException
+    client, uid, phone = account
+    site = _connected_site(uid)
+    uri = service.create_client("Another", f"https://{secrets.token_hex(8)}.example")
+    args = (uid, uri["client_id"], uri["redirect_uri"])
+    verifier = secrets.token_urlsafe(32)
+    pending = service.authorize(*args, service.challenge(verifier))["code"]
+    with db.get_db_session() as session:
+        session.execute(text("""INSERT INTO verification_codes(phone,code,type,expires_at)
+            VALUES (:phone,'111111','reset_password','2100-01-01')"""), {"phone": phone})
+    new = "新" * 24
+    payload = dict(current_password="fixture-only", new_password=new, expected_version=1)
+    response = client.post(BASE + "/password", json=payload)
+    assert response.status_code == 200 and response.json() == {"ok": True}
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(BASE).status_code == client.get("/auth/me").status_code == 401
+    assert not service.validate_session(*site)["active"]
+    with pytest.raises(HTTPException):
+        service.exchange(uri["client_id"], uri["client_secret"], pending, uri["redirect_uri"], verifier)
+    with pytest.raises(HTTPException) as error:
+        service.authorize(*args, service.challenge(verifier), session_version=0)
+    assert error.value.status_code == 401
+    with db.get_db_session() as session:
+        assert not session.execute(text("SELECT 1 FROM verification_codes WHERE phone=:phone"),
+                                   {"phone": phone}).first()
+
+    async def captcha(*args):
+        pass
+    monkeypatch.setattr(auth, "require_captcha", captcha)
+    def login(password):
+        return client.post("/auth/login", json=dict(phone=phone, password=password))
+    assert login("fixture-only").status_code == 400
+    client.headers["Authorization"] = "Bearer " + login(new).json()["token"]
+    result = client.get(BASE).json()
+    assert result["id"] == uid and result["version"] == 2
+    assert result["connections"][0]["linked"]
+    assert service.authorize(*args, service.challenge(verifier), session_version=1)["code"]
+
+
+def test_password_rejects_invalid_stale_and_repeated_guesses(account):
+    client, uid, _ = account
+    payload = dict(current_password="fixture-only", new_password="new-value", expected_version=1)
+    def attempt(expected, **extra):
+        r = client.post(BASE + "/password", json={**payload, **extra})
+        assert r.status_code == expected and "fixture-only" not in r.text and "new-value" not in r.text
+    attempt(422, user_id=uid+1)
+    for bad in ("1234567", " "*10, "新"*24+"a"):
+        attempt(422, new_password=bad)
+    attempt(400, new_password="fixture-only")
+    attempt(409, expected_version=2)
+    for _ in range(4):
+        attempt(400, current_password="wrong-input")
+    attempt(429)
+    assert client.get(BASE).json()["version"] == 1
+
+
+def test_reset_revokes_old_sessions(account):
+    client, uid, phone = account
+    site = _connected_site(uid)
+    with db.get_db_session() as session:
+        session.execute(text("""INSERT INTO verification_codes(phone,code,type,expires_at)
+            VALUES (:phone,'111111','reset_password','2100-01-01')"""), {"phone": phone})
+    payload = dict(phone=phone, code="111111", new_password="recovery-fixture")
+    assert client.post("/auth/reset-password", json=payload).status_code == 200
+    assert client.post("/auth/reset-password", json=payload).status_code == 400
+    assert client.get(BASE).status_code == 401
+    assert not service.validate_session(*site)["active"]
+
+
+def test_password_fields_redacted_from_audit():
+    from app.services.request_audit import sanitize_for_audit
+    value = sanitize_for_audit({"current_password": "old-fixture", "nested": [{"new_password": "new-fixture"}],
+                                "url": "https://example.org/?current_password=another-fixture"})
+    assert "fixture" not in str(value)
