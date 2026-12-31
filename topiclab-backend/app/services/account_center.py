@@ -55,40 +55,32 @@ def _account_history(db, uid: int) -> list[str]:
     if db.get_bind().dialect.name != "postgresql":
         return history
 
-    # Historical schemas are optional. A partial migration or permission
-    # change must not prevent users from managing their current account.
+    # Probe optional schemas once, then look up all matching owners in a
+    # single round trip. Skip incomplete migrations and incompatible columns.
     try:
         with db.begin_nested():
             available = set(db.execute(text("""
                 SELECT table_schema, table_name FROM information_schema.columns
                 WHERE table_schema IN ('openbrain', 'org_builder')
-                  AND column_name IN ('user_id', 'created_at')
+                  AND ((column_name='user_id' AND data_type IN ('integer','bigint'))
+                    OR (column_name='created_at' AND data_type='timestamp with time zone'))
                 GROUP BY table_schema, table_name HAVING count(*)=2
             """)).all())
+            # Identifiers come only from the static allowlist. Never probe the
+            # migrated database, attach orphan records or count seeded NPCs.
+            queries = [
+                f"""SELECT '{schema}' AS source FROM {schema}.{table} h
+                    JOIN public.users u ON u.id=h.user_id
+                    WHERE u.id=:uid AND NOT u.is_guest AND h.created_at>=u.created_at
+                    AND NOT (u.handle LIKE 'npc-%' AND u.phone ILIKE 'npc%')"""
+                for schema, tables in _HISTORY_SOURCES.items() for table in tables
+                if (schema, table) in available
+            ]
+            if queries:
+                matches = set(db.execute(text(" UNION ALL ".join(queries)), {"uid": uid}).scalars())
+                history.extend(key for key in _HISTORY_SOURCES if key in matches)
     except SQLAlchemyError:
-        logging.getLogger(__name__).warning("Account history catalog unavailable")
-        return history
-
-    for schema, tables in _HISTORY_SOURCES.items():
-        for table in tables:
-            if (schema, table) not in available:
-                continue
-            # Identifiers come exclusively from the static allowlist. Some
-            # early Org Builder records have no corresponding user. Seeded
-            # OpenBrain NPCs have both a reserved handle and a synthetic phone.
-            try:
-                with db.begin_nested():
-                    matched = db.execute(text(f"""
-                        SELECT 1 FROM {schema}.{table} h JOIN public.users u ON u.id=h.user_id
-                        WHERE u.id=:uid AND NOT u.is_guest AND h.created_at>=u.created_at
-                        AND NOT (u.handle LIKE 'npc-%' AND u.phone ILIKE 'npc%') LIMIT 1
-                    """), {"uid": uid}).first()
-            except SQLAlchemyError:
-                logging.getLogger(__name__).warning("Unavailable history source %s.%s", schema, table)
-                continue
-            if matched:
-                history.append(schema)
-                break
+        logging.getLogger(__name__).warning("Optional account history unavailable")
     return history
 
 
