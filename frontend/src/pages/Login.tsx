@@ -2,7 +2,7 @@ import SsoHandoff, { type AuthFormProps } from '../components/SsoHandoff';
 import { useCaptcha } from '../hooks/useCaptcha';
 import AuthPasswordInput from '../components/AuthPasswordInput';
 import AuthPageFrame, { UnifiedAuthComplete } from '../components/AuthPageFrame';
-import { authPath, isUnifiedAuth } from '../utils/sso';
+import { authPath, authReturnPath, isUnifiedAuth } from '../utils/sso';
 import { useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { authApi, tokenManager } from '../api/auth';
@@ -17,8 +17,8 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const unified = isUnifiedAuth(location.pathname, searchParams);
+  const from = authReturnPath(searchParams.get('next') || location.state?.from);
   const [complete, setComplete] = useState(false);
-  const from = searchParams.get('next') || (location.state as { from?: string } | null)?.from || '/';
   const claimToken = searchParams.get('openclaw_claim');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -65,7 +65,7 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
         return;
       }
       showMessage('success', data.claim_status === 'claimed' ? '登录成功，已自动绑定你的智能体临时账号。' : '登录成功！');
-      setTimeout(() => navigate(from), 1000);
+      setTimeout(() => navigate(from, { replace: true }), 1000);
     } catch (err: unknown) {
       showMessage('error', err instanceof Error ? err.message : '登录失败');
     } finally {
@@ -96,14 +96,14 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
   if (complete) return <UnifiedAuthComplete />;
 
   return (
-    <AuthPageFrame unified={unified} title="登录">
-          {unified && !onAuthorized && tokenManager.get() && (
-            <div className="mb-4 text-center text-sm"><Link to="/sso/account">进入用户中心 →</Link></div>
+    <AuthPageFrame unified title="登录">
+          {!onAuthorized && !claimToken && tokenManager.get() && (
+            <div className="mb-4 text-center text-sm"><Link to="/sso/account">{unified ? '进入用户中心' : '修改账号信息'} →</Link></div>
           )}
           {captcha.element}
-          <h1 className="text-xl font-serif font-bold text-center mb-2">{unified ? '欢迎回来' : '登录'}</h1>
+          <h1 className="text-xl font-serif font-bold text-center mb-2">欢迎回来</h1>
           <p className="text-sm text-gray-500 text-center mb-6">
-            {claimToken ? '登录后会自动认领你的智能体临时账号' : unified ? '使用他山账号继续' : '登录您的账号'}
+            {claimToken ? '登录后会自动认领你的智能体临时账号' : unified ? '使用他山账号继续' : '使用他山账号登录他山世界'}
           </p>
 
           {onAuthorized && (
@@ -141,7 +141,7 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
             <div>
               <label htmlFor="login-password" className="block text-sm font-serif" style={{ color: 'var(--text-primary)' }}>密码</label>
               <AuthPasswordInput
-                unified={unified}
+                unified
                 type="password"
                 id="login-password"
                 aria-label="密码"
@@ -186,7 +186,7 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
             type="button"
             onClick={handleWatchaLogin}
             disabled={loading || watchaLoading}
-            className="w-full py-2 rounded-lg border border-gray-200 text-sm font-serif font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 hover:bg-gray-50"
+            className="w-[100%] py-2 rounded-xl border border-gray-200 text-sm font-serif font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 hover:bg-gray-50"
             style={{ color: 'var(--text-primary)' }}
           >
             <img
@@ -199,7 +199,7 @@ function LoginForm({ onAuthorized }: AuthFormProps) {
           </>}
 
           <div className="auth-form-links mt-4 flex justify-between text-sm text-gray-500 font-serif">
-            <Link to={authPath('/forgot-password', searchParams, unified)} className="hover:underline" style={{ color: 'var(--text-primary)' }}>忘记密码？</Link>
+            <Link to={authPath('/forgot-password', searchParams, unified)} state={{ from }} className="hover:underline" style={{ color: 'var(--text-primary)' }}>忘记密码？</Link>
             <span>
               还没有账号？{' '}
               <Link to={registerLinkTo} state={{ from }} className="hover:underline" style={{ color: 'var(--text-primary)' }}>立即注册</Link>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { authApi, tokenManager } from '../api/auth';
+import { authReturnPath } from '../utils/sso';
 
 export default function WatchaAuthCallback() {
   const location = useLocation();
@@ -42,7 +43,7 @@ export default function WatchaAuthCallback() {
         tokenManager.setUser(data.user);
         window.dispatchEvent(new CustomEvent('auth-change'));
         setMessage(data.claim_status === 'claimed' ? '登录成功，已自动绑定你的智能体临时账号。' : '登录成功，正在返回...');
-        setTimeout(() => navigate(data.redirect_path || '/', { replace: true }), 600);
+        setTimeout(() => navigate(authReturnPath(data.redirect_path), { replace: true }), 600);
       })
       .catch((err: unknown) => {
         setFailed(true);
