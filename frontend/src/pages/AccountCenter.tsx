@@ -5,6 +5,7 @@ import { AuthApiError, clearAuthSession, tokenManager } from '../api/auth';
 import AuthPasswordInput from '../components/AuthPasswordInput';
 import { useCaptcha } from '../hooks/useCaptcha';
 import '../components/UnifiedAuth.css';
+import SharedProfileSection from './SharedProfileSection';
 import './AccountCenter.css';
 
 const login = '/sso/login?next=/sso/account';
@@ -15,6 +16,7 @@ type ErrorHandler = (error: unknown) => void;
 export default function AccountCenter() {
   const [token, setToken] = useState(tokenManager.get);
   const [changed, setChanged] = useState(false);
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
     const previous = document.title;
     document.title = '用户中心 · 他山统一认证';
@@ -38,9 +40,11 @@ export default function AccountCenter() {
         <header className="account-header">
           <img src={import.meta.env.BASE_URL + 'auth-center/logo_horizontal.png'} alt="他山" />
           <span>他山统一认证</span>
-          {token && <button onClick={clearAuthSession}>退出登录</button>}
+          {token && <button onClick={() => {
+            if (!dirty || window.confirm('个人资料尚未保存，确定退出登录吗？')) clearAuthSession();
+          }}>退出登录</button>}
         </header>
-        {token ? <Dashboard key={token} token={token} onChanged={() => {
+        {token ? <Dashboard key={token} token={token} onDirty={setDirty} onChanged={() => {
           setChanged(true);
           clearAuthSession();
         }} /> : (
@@ -55,9 +59,11 @@ export default function AccountCenter() {
   );
 }
 
-function Dashboard({ token, onChanged }: { token: string; onChanged: () => void }) {
+function Dashboard({ token, onChanged, onDirty }: {
+  token: string; onChanged: () => void; onDirty: (dirty: boolean) => void;
+}) {
   const [data, setData] = useState<Account>();
-  const [edit, setEdit] = useState<Field | Connection>();
+  const [edit, setEdit] = useState<Field | Connection | 'shared'>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -80,7 +86,7 @@ function Dashboard({ token, onChanged }: { token: string; onChanged: () => void 
     return () => { current = false; };
   }, [token, attempt]);
 
-  function open(target?: Field | Connection) {
+  function open(target?: Field | Connection | 'shared') {
     setError('');
     setMessage('');
     setEdit(target);
@@ -95,7 +101,7 @@ function Dashboard({ token, onChanged }: { token: string; onChanged: () => void 
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!edit || busy || !data) return;
+    if (!edit || edit === 'shared' || busy || !data) return;
     const form = new FormData(e.currentTarget);
     setError('');
     setBusy(true);
@@ -173,6 +179,9 @@ function Dashboard({ token, onChanged }: { token: string; onChanged: () => void 
         </div>;
       })}
     </section>
+    {data.shared_profile && <SharedProfileSection token={token} account={data} disabled={!!edit} editing={edit === 'shared'}
+      onOpen={() => open('shared')} onClose={() => open()} onDirty={onDirty}
+      onUpdate={setData} onSaved={() => { open(); setMessage('个人资料已更新'); }} />}
     <section className="account-box" aria-label="关联网站">
       <h2>关联网站 <span>{linked}</span></h2>
       <p>这里显示你用他山账号登录过的网站。早期登录记录可能不完整。</p>

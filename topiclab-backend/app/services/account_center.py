@@ -1,23 +1,33 @@
 """Self-service account fields shared with the existing SSO profile."""
+import json
 import re
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from app.services import sso_email
+from app.services import profile_hub_service as hub, sso_email, sso_service
 from app.storage.database.postgres_client import get_db_session
 
 
+# Explicit projection. Site-specific columns, credentials and imported candidates
+# stay outside the account response even when the database has additional fields.
+SHARED_FIELDS = ("real_name", "organization", "identities", "city", "bio", *sso_service.EXTENDED_PROFILE_FIELDS)
+_COLUMNS = ", ".join("p." + name for name in SHARED_FIELDS)
+
+
 def _profile(db, uid: int) -> dict:
-    row = db.execute(text("""SELECT u.id, u.username, u.phone, p.email,
+    row = db.execute(text(f"""SELECT u.id, u.username, u.phone, p.email, {_COLUMNS},
             COALESCE(p.version, 1) AS version, COALESCE(s.enabled, 1) AS sso_enabled
         FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
         LEFT JOIN sso_user_policy s ON s.user_id=u.id
         WHERE u.id=:uid AND u.is_guest=false"""), {"uid": uid}).mappings().first()
     if not row:
         raise HTTPException(403, "请使用正式他山账号登录")
+    shared = {key: row[key] for key in SHARED_FIELDS}
+    shared["identities"] = json.loads(row["identities"] or "[]")
     phone = row["phone"]
     return {
+        "shared_profile": shared,
         "id": uid, "username": row["username"], "email": row["email"],
         "version": row["version"], "sso_enabled": bool(row["sso_enabled"]),
         "phone": phone if re.fullmatch(r"(?:\+86)?1[3-9][0-9]{9}", phone or "") else None,
@@ -52,4 +62,53 @@ def edit(uid: int, expected_version: int, field: str, value: str) -> dict:
             raise HTTPException(409, "资料已在其他页面更新，请刷新后重试")
         if field == "username":
             db.execute(text("UPDATE users SET username=:value WHERE id=:uid"), args)
+        return _profile(db, uid)
+
+
+def _clean_shared(changes: dict) -> dict:
+    if not changes or not changes.keys() <= set(SHARED_FIELDS) or None in changes.values():
+        raise HTTPException(422, "请提交需要修改的个人资料")
+    cleaned = {}
+    for field, value in changes.items():
+        if field == "identities":
+            labels = [label.strip() for label in value]
+            if len(set(labels)) != len(labels) or any(not label or not label.isprintable() for label in labels):
+                raise HTTPException(422, "身份标签不能为空或重复")
+            cleaned[field] = labels
+        else:
+            if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", value):
+                raise HTTPException(422, "资料中包含不支持的字符")
+            value = value.strip()
+            if field in hub.PROFILE_FIELDS and not value:
+                raise HTTPException(422, hub.FIELD_LABELS[field] + "不能为空")
+            cleaned[field] = value
+    return cleaned
+
+
+def edit_shared(uid: int, expected_version: int, changes: dict) -> dict:
+    cleaned = _clean_shared(changes)
+    with get_db_session() as db:
+        current = _profile(db, uid)
+        phone = hub.normalize_phone(current["phone"])
+        sso_service.lock_profile_phone(db, phone)
+        args = {"uid": uid, "version": expected_version}
+        db.execute(text("""INSERT INTO user_profiles(user_id) VALUES (:uid)
+            ON CONFLICT(user_id) DO NOTHING"""), args)
+        # Serialize with other profile editors, including editors without a phone.
+        if not db.execute(text("""UPDATE user_profiles SET version=version
+                WHERE user_id=:uid AND version=:version RETURNING version"""), args).first():
+            raise HTTPException(409, "资料已在其他页面更新，请刷新后重试")
+        current = _profile(db, uid)
+        if hub.normalize_phone(current["phone"]) != phone:
+            raise HTTPException(409, "账号信息已变化，请刷新后重试")
+        changed = {k: v for k, v in cleaned.items() if current["shared_profile"][k] != v}
+        if not changed:
+            return current
+        # Only identifiers from SHARED_FIELDS can reach this statement.
+        assignments = ", ".join(f"{key}=:{key}" for key in changed)
+        values = {k: json.dumps(v, ensure_ascii=False) if k == "identities" else v for k, v in changed.items()}
+        db.execute(text(f"""UPDATE user_profiles SET {assignments}, version=version+1
+            WHERE user_id=:uid"""), {**values, "uid": uid})
+        event = sso_service.digest(f"account-center:{uid}:{expected_version}")
+        sso_service.record_profile_source(db, uid, phone, changed, "tashan-world", event)
         return _profile(db, uid)

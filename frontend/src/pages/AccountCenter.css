@@ -68,3 +68,32 @@
   .account-code { gap: 8px; }
   .account-code button { font-size: 14px; }
 }
+.shared-profile > .account-row { padding: 0; min-height: 44px; }
+.shared-profile .shared-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 22px; padding: 10px 0 18px;
+}
+.shared-profile dt { font-size: 13px; color: #536d7d; margin-bottom: 4px; }
+.shared-profile dd { white-space: pre-wrap; max-height: 12em; overflow-y: auto; }
+.shared-profile details { border-top: 1px solid #dae8ec; }
+.shared-profile summary { cursor: pointer; padding-block: 13px; font-weight: 550; }
+.shared-profile summary::marker { color: #256381; }
+.shared-profile fieldset { min-width: 0; }
+.shared-profile label { margin: 0; }
+.shared-profile input, .shared-profile textarea { display: block; margin-top: 6px; }
+.shared-profile textarea {
+  resize: vertical; width: 100%; font-size: 16px; border-radius: 10px;
+  border: 1px solid #c8dde4; padding: 9px 12px; background: white; color: #163952;
+}
+.shared-profile textarea:focus-visible, .shared-profile summary:focus-visible { outline: 3px solid #4480a0; outline-offset: 2px; }
+.shared-identities, .shared-wide { grid-column: 1 / -1; }
+.shared-identities legend { font-weight: 550; font-size: 14px; }
+.shared-options { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 4px; }
+.shared-options button {
+  max-width: 100%; padding: 6px 12px; border-radius: 10px; font-size: 14px; border: 1px solid #c8dde4; background: white;
+}
+.shared-options button[aria-pressed=true] { background: #256381; color: white; border-color: #256381; }
+.shared-conflict { background: white; border-radius: 10px; margin: 10px 0; padding: 12px; }
+.shared-profile .account-actions { flex-wrap: wrap; gap: 6px 16px; }
+@media (max-width: 540px) {
+  .shared-profile .shared-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}

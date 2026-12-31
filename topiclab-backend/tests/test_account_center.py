@@ -9,10 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.api import admin, auth, sso
-from app.services import sso_service as service
+from app.services import profile_hub_service as hub, sso_service as service
 from app.storage.database import postgres_client as db
 
 BASE = "/auth/sso/account"
+SHARED = BASE + "/shared-profile"
 
 
 @pytest.fixture
@@ -43,22 +44,30 @@ def test_only_real_person_sessions_and_no_secret_echo(account):
     client, uid, phone = account
     for token in ["tloc_test", admin._create_admin_panel_token(), auth.create_jwt_token(uid, "stale")]:
         assert client.get(BASE, headers={"Authorization": "Bearer " + token}).status_code == 401
+        assert client.post(SHARED, json=dict(expected_version=1, changes={"city": "Test"}),
+                           headers={"Authorization": "Bearer " + token}).status_code == 401
     resp = client.post(BASE + "/phone/code", json={"phone": phone, "password": "X" * 270})
     assert resp.status_code == 422 and "X" * 20 not in resp.text
     assert resp.headers["cache-control"] == "no-store"
     with db.get_db_session() as session:
         session.execute(text("UPDATE users SET is_guest=true WHERE id=:uid"), dict(uid=uid))
     assert client.get(BASE).status_code == 403
+    assert client.post(SHARED, json=dict(expected_version=1, changes={"city": "Test"})).status_code == 403
     assert client.post(BASE + "/profile", json=dict(field="email", value="test@example.org", expected_version=1)).status_code == 403
 
 
-def test_profile_shared_with_existing_session_and_protected_against_stale_write(account):
-    client, uid, phone = account
+def _connected_site(uid):
     site = service.create_client("Example", f"https://{secrets.token_hex(8)}.example")
     cid, secret, uri = site["client_id"], site["client_secret"], site["redirect_uri"]
     verifier = secrets.token_urlsafe(32)
     code = service.authorize(uid, cid, uri, service.challenge(verifier))["code"]
     session = service.exchange(cid, secret, code, uri, verifier)["session_token"]
+    return cid, secret, session
+
+
+def test_profile_shared_with_existing_session_and_protected_against_stale_write(account):
+    client, uid, phone = account
+    cid, secret, session = _connected_site(uid)
     response = client.get(BASE)
     assert response.headers["cache-control"] == "no-store" and "secret" not in response.text
     assert [c["client_id"] for c in response.json()["connections"]] == [cid]
@@ -81,6 +90,71 @@ def test_profile_shared_with_existing_session_and_protected_against_stale_write(
     assert client.get(BASE).json()["connections"][0]["linked"] is False
     assert client.post(BASE + "/connection", json=dict(client_id=cid, linked=True)).json()["linked"]
     assert not service.validate_session(cid, secret, session)["active"]
+
+
+def test_shared_profile_rejects_invalid_or_privileged_changes_atomically(account):
+    client, uid, phone = account
+    original = client.get(BASE).json()
+    for changes in [
+        {}, {"city": None}, {"identities": None}, {"bio": "x" * 201},
+        {"identities": ["学生", "学生"]}, {"identities": [" "]},
+        {"role": "admin"}, {"user_id": uid + 1}, {"phone": phone}, {"email": "test@example.org"},
+        {"display_name": "Name"}, {"username": "Name"}, {"city": "Test", "unknown": "not-echoed"},
+        *({field: "  "} for field in hub.PROFILE_FIELDS),
+    ]:
+        response = client.post(SHARED, json=dict(expected_version=1, changes=changes))
+        assert response.status_code == 422, changes
+        assert "not-echoed" not in response.text
+    assert client.post(SHARED, json=dict(expected_version=1, changes={"city": "Test"}, user_id=uid+1)).status_code == 422
+    assert client.get(BASE).json() == original
+
+
+def test_shared_profile_round_trip_with_sites_and_revocation(account):
+    client, uid, _ = account
+    camp = _connected_site(uid)
+    community = _connected_site(uid)
+    fields = set(sso.ProfileChanges.model_fields) - {"display_name", "email"}
+    empty = dict.fromkeys(fields)
+    empty["identities"] = []
+    assert client.get(BASE).json()["shared_profile"] == empty
+    changes = {name: "示例" + name for name in fields}
+    changes["identities"] = ["学生", "硕士研究生"]
+    response = client.post(SHARED, json=dict(expected_version=1, changes=changes))
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    saved = response.json()
+    assert saved["version"] == 2 and saved["shared_profile"] == changes
+    assert {c["client_id"] for c in saved["connections"]} == {camp[0], community[0]}
+    for site in (camp, community):
+        profile = service.validate_session(*site)["user"]["profile"]
+        assert {field: profile[field] for field in fields} == changes
+
+    service.update_profile(*camp, 2, "camp-update", {"department": "新院系"})
+    assert client.post(SHARED, json=dict(expected_version=2, changes={"department": "旧院系"})).status_code == 409
+    assert client.get(BASE).json()["shared_profile"] == {**changes, "department": "新院系"}
+    cleared = client.post(SHARED, json=dict(expected_version=3, changes={"city": "", "identities": []})).json()
+    assert cleared["version"] == 4
+    assert cleared["shared_profile"]["identities"] == [] and not cleared["shared_profile"]["city"]
+    assert cleared["shared_profile"]["department"] == "新院系"
+
+    assert client.post(BASE + "/connection", json=dict(client_id=camp[0], linked=False)).is_success
+    assert not service.validate_session(*camp)["active"]
+    blocked = client.post("/auth/sso/profile/update", json=dict(
+        client_id=camp[0], client_secret=camp[1], session_token=camp[2], expected_version=4,
+        idempotency_key="after-disconnect", changes={"department": "失效写入"}))
+    assert blocked.status_code == 401
+    assert service.validate_session(*community)["user"]["profile"]["department"] == "新院系"
+
+
+def test_shared_profile_edits_survive_late_import_of_older_registration(account):
+    client, uid, phone = account
+    current = dict(real_name="示例姓名", organization="示例单位", major="物理", research_direction="光学")
+    assert client.post(SHARED, json=dict(expected_version=1, changes=current)).is_success
+    synced = hub.sync_by_identity(phone, "panshi-camp", {
+        "subject": f"topiclab:{uid}", "event_id": secrets.token_hex(16),
+        "source_updated_at": "2020-01-01T00:00:00Z", "changes": dict.fromkeys(current, "旧资料"),
+    })
+    assert synced["profile"] == current
+    assert client.get(BASE).json()["version"] == 2
 
 
 def test_login_after_phone_change_issues_new_session(account, monkeypatch):

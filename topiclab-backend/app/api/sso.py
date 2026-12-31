@@ -72,11 +72,9 @@ class SessionRequest(ClientCredentials):
     session_token: str = Field(min_length=32, max_length=256)
 
 
-class ProfileChanges(BaseModel):
+class SharedFields(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    display_name: str | None = Field(default=None,max_length=80)
     real_name: str | None = Field(default=None,min_length=1,max_length=80)
-    email: str | None = Field(default=None,min_length=3,max_length=180,pattern=r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
     organization: str | None = Field(default=None,min_length=1,max_length=160)
     identities: list[str] | None = Field(default=None,min_length=1,max_length=10)
     city: str | None = Field(default=None,min_length=1,max_length=80)
@@ -104,6 +102,24 @@ class ProfileChanges(BaseModel):
         if value is not None and (len(value)!=len(set(value)) or any(not 1<=len(v.strip())<=80 for v in value)):
             raise ValueError('身份标签必须非空、不重复且不超过80字')
         return value
+
+
+class ProfileChanges(SharedFields):
+    display_name: str | None = Field(default=None,max_length=80)
+    email: str | None = Field(default=None,min_length=3,max_length=180,pattern=r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+
+
+class SharedProfileChanges(SharedFields):
+    # Allow clearing these optional fields in the account center. An individual
+    # website may still require them before its own registration can proceed.
+    city: str | None = Field(default=None, max_length=80)
+    identities: list[str] | None = Field(default=None, max_length=10)
+
+
+class SharedProfileEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1, le=9007199254740990, strict=True)
+    changes: SharedProfileChanges
 
 
 class ProfileUpdateRequest(SessionRequest):
@@ -245,6 +261,12 @@ def get_account(uid: int = Depends(account_user)):
 @router.post("/sso/account/profile")
 def edit_account(req: AccountEdit, uid: int = Depends(account_user)):
     return account_center.edit(uid, req.expected_version, req.field, req.value)
+
+
+@router.post("/sso/account/shared-profile")
+def edit_shared_profile(req: SharedProfileEdit, uid: int = Depends(account_user)):
+    profile = account_center.edit_shared(uid, req.expected_version, req.changes.model_dump(exclude_unset=True))
+    return {**profile, "connections": service.list_connections(uid)}
 
 
 @router.post("/sso/account/phone/code")
