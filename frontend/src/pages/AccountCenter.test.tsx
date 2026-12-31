@@ -32,6 +32,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe('统一认证用户中心', () => {
+  it('shows the authenticated World account without external grants or a cached nickname', async () => {
+    vi.mocked(accountApi.load).mockResolvedValueOnce({
+      ...profile, id: 27, username: null, sso_enabled: false, shared_profile: shared, connections: [],
+    });
+    open();
+    await screen.findByText('他山世界');
+    expect(screen.getByText('他山账号 27')).toBeTruthy();
+    expect(screen.queryByText(/小林/)).toBeNull();
+    expect(screen.getByRole('heading', { name: '关联网站 1' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '进入他山世界的个人中心' })).toHaveAttribute('href', '/me');
+    expect(screen.queryByRole('button', { name: /解绑/ })).toBeNull();
+    expect(screen.getByText('此账号的跨站登录已停用。')).toBeTruthy();
+  });
+
   it('returns to the requested center after login and masks the number', async () => {
     localStorage.clear();
     vi.spyOn(authApi, 'login').mockResolvedValue({ user, message: '', token: 'session' });
@@ -54,6 +68,7 @@ describe('统一认证用户中心', () => {
     fill('新昵称', '新名字');
     click('保存');
     await screen.findByText('新名字');
+    expect(screen.getByText('新名字 · 他山账号 9')).toBeTruthy();
     expect(tokenManager.getUser()?.username).toBe('新名字');
     click('修改通知邮箱');
     fill('新通知邮箱', 'new@example.org');
@@ -67,12 +82,16 @@ describe('统一认证用户中心', () => {
     const connect = vi.spyOn(accountApi, 'connect').mockResolvedValue({});
     open();
     await screen.findByText(site.name);
+    expect(screen.getByRole('heading', { name: '关联网站 2' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '解绑 他山世界' })).toBeNull();
     click('解绑 示例站点');
     click('取消');
     expect(connect).not.toHaveBeenCalled();
     click('解绑 示例站点');
     click('确认解绑');
     await screen.findByText('已解绑');
+    expect(screen.getByRole('heading', { name: '关联网站 1' })).toBeTruthy();
+    expect(screen.getByText('小林 · 他山账号 9')).toBeTruthy();
     expect(connect).toHaveBeenCalledWith('current', 'example', false);
     click('允许登录 示例站点');
     click('确认允许');

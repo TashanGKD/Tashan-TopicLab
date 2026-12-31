@@ -173,7 +173,8 @@ function Dashboard({ token, onChanged, onDirty }: {
     </>
   );
 
-  const linked = data.connections.filter(site => site.linked).length;
+  // World uses this authenticated account directly. Only external clients have a revocable grant.
+  const linked = 1 + data.connections.filter(site => site.linked).length;
   return <>
     <div className="account-intro">
       <h1>用户中心</h1>
@@ -234,9 +235,17 @@ function Dashboard({ token, onChanged, onDirty }: {
       onUpdate={setData} onSaved={() => { open(); setMessage('个人资料已更新'); }} />}
     <section className="account-box" aria-label="关联网站">
       <h2>关联网站 <span>{linked}</span></h2>
-      <p>这里显示你用他山账号登录过的网站。早期登录记录可能不完整。</p>
+      <p>他山世界与统一认证共用账号。其他网站可单独解绑，解绑后会保留站内数据。</p>
       {!data.sso_enabled && <p className="account-warning">此账号的跨站登录已停用。</p>}
-      {!data.connections.length && <p className="account-empty">暂无关联网站</p>}
+      <div className="account-item account-row">
+        <div className="account-site">
+          <strong>他山世界</strong>
+          <span className="connected">共用账号</span>
+          <p>{data.username ? `${data.username} · ` : ''}他山账号 {data.id}</p>
+          <small>world.tashan.chat · 无法单独解绑</small>
+        </div>
+        <Link to="/me" target="_blank" rel="noopener noreferrer" aria-label="进入他山世界的个人中心">进入网站 ↗</Link>
+      </div>
       {data.connections.map(site => {
         const editing = typeof edit === 'object' && edit.client_id === site.client_id;
         const action = site.linked ? '解绑' : '允许登录';
