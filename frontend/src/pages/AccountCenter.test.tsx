@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { accountApi } from '../api/account';
 import { authApi, AuthApiError, tokenManager } from '../api/auth';
@@ -43,7 +43,46 @@ describe('统一认证用户中心', () => {
     expect(screen.getByRole('heading', { name: '关联网站 1' })).toBeTruthy();
     expect(screen.getByRole('link', { name: '进入他山世界的个人中心' })).toHaveAttribute('href', '/me');
     expect(screen.queryByRole('button', { name: /解绑/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: '其他账号记录' })).toBeNull();
     expect(screen.getByText('此账号的跨站登录已停用。')).toBeTruthy();
+  });
+
+  it('keeps historical services and external login sources separate from grants', async () => {
+    vi.mocked(accountApi.load).mockResolvedValueOnce({
+      ...profile, shared_profile: shared, connections: [site],
+      account_history: ['watcha', 'openbrain', 'org_builder', 'openbrain'],
+    });
+    open();
+    const history = within(await screen.findByRole('region', { name: '其他账号记录' }));
+    expect(history.getByText('OpenBrain')).toBeTruthy();
+    expect(history.getByText('AI 组织构建器')).toBeTruthy();
+    expect(history.getAllByText('历史共用账号')).toHaveLength(2);
+    expect(history.getByText(/历史记录不代表当前授权/)).toBeTruthy();
+    expect(history.getByText('观猹（Watcha）')).toBeTruthy();
+    expect(history.getByText('外部登录来源')).toBeTruthy();
+    expect(history.queryByRole('link')).toBeNull();
+    expect(history.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('heading', { name: '关联网站 2' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '解绑 示例站点' })).toBeEnabled();
+  });
+
+  it('shows only the recorded login source and respects an empty history on refresh', async () => {
+    vi.mocked(accountApi.load).mockResolvedValueOnce({
+      ...profile, shared_profile: shared, connections: [], account_history: ['watcha'],
+    });
+    vi.spyOn(accountApi, 'editShared').mockResolvedValueOnce({
+      ...profile, shared_profile: { ...shared, city: '北京' }, connections: [], account_history: [],
+    });
+    open();
+    await screen.findByText('外部登录来源');
+    expect(screen.queryByText('历史共用账号')).toBeNull();
+    expect(screen.getByRole('heading', { name: '关联网站 1' })).toBeTruthy();
+    click('编辑个人资料');
+    fireEvent.click(screen.getByText('职业与身份'));
+    fill('所在城市', '北京');
+    click('保存资料');
+    await screen.findByText('个人资料已更新');
+    expect(screen.queryByRole('region', { name: '其他账号记录' })).toBeNull();
   });
 
   it('returns to the requested center after login and masks the number', async () => {
@@ -229,6 +268,9 @@ describe('共享个人资料', () => {
     click('编辑个人资料');
   }
   it('submits only the changed shared fields and carries the new version to other editors', async () => {
+    vi.mocked(accountApi.load).mockResolvedValueOnce({
+      ...profile, shared_profile: shared, connections: [site], account_history: ['org_builder'],
+    });
     const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(latest)));
     const edit = vi.spyOn(accountApi, 'edit').mockResolvedValue({ ...profile, version: 5 });
     await start();
@@ -251,6 +293,8 @@ describe('共享个人资料', () => {
     expect(JSON.parse(String(options?.body))).toEqual({ expected_version: 2,
       changes: { real_name: '已更新的姓名', major: '物理', identities: ['博士研究生'] } });
     expect(screen.getByText('已更新的姓名')).toBeTruthy();
+    expect(screen.getByText('AI 组织构建器')).toBeTruthy();
+    expect(screen.queryByText('OpenBrain')).toBeNull();
     click('修改昵称');
     fill('新昵称', '小方');
     click('保存');

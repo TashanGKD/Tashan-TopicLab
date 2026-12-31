@@ -1,5 +1,6 @@
 """Self-service account fields shared with the existing SSO profile."""
 import json
+import logging
 import re
 import time
 
@@ -7,6 +8,7 @@ import bcrypt
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.services import account_phone, profile_hub_service as hub, sso_email, sso_service
 from app.storage.database.postgres_client import get_db_session
@@ -37,9 +39,63 @@ def _profile(db, uid: int) -> dict:
     }
 
 
+# Only historical stores within the original account database. Never infer
+# identity from matching numeric IDs in OpenBrain's independent database.
+_HISTORY_SOURCES = {
+    "openbrain": ("user_profiles", "conversations"),
+    "org_builder": ("setup_sessions", "organizations", "tasks", "api_keys"),
+}
+
+
+def _account_history(db, uid: int) -> list[str]:
+    history = []
+    if db.execute(text("""SELECT 1 FROM oauth_accounts
+            WHERE user_id=:uid AND provider='watcha' LIMIT 1"""), {"uid": uid}).first():
+        history.append("watcha")
+    if db.get_bind().dialect.name != "postgresql":
+        return history
+
+    # Historical schemas are optional. A partial migration or permission
+    # change must not prevent users from managing their current account.
+    try:
+        with db.begin_nested():
+            available = set(db.execute(text("""
+                SELECT table_schema, table_name FROM information_schema.columns
+                WHERE table_schema IN ('openbrain', 'org_builder')
+                  AND column_name IN ('user_id', 'created_at')
+                GROUP BY table_schema, table_name HAVING count(*)=2
+            """)).all())
+    except SQLAlchemyError:
+        logging.getLogger(__name__).warning("Account history catalog unavailable")
+        return history
+
+    for schema, tables in _HISTORY_SOURCES.items():
+        for table in tables:
+            if (schema, table) not in available:
+                continue
+            # Identifiers come exclusively from the static allowlist. Some
+            # early Org Builder records have no corresponding user. Seeded
+            # OpenBrain NPCs have both a reserved handle and a synthetic phone.
+            try:
+                with db.begin_nested():
+                    matched = db.execute(text(f"""
+                        SELECT 1 FROM {schema}.{table} h JOIN public.users u ON u.id=h.user_id
+                        WHERE u.id=:uid AND NOT u.is_guest AND h.created_at>=u.created_at
+                        AND NOT (u.handle LIKE 'npc-%' AND u.phone ILIKE 'npc%') LIMIT 1
+                    """), {"uid": uid}).first()
+            except SQLAlchemyError:
+                logging.getLogger(__name__).warning("Unavailable history source %s.%s", schema, table)
+                continue
+            if matched:
+                history.append(schema)
+                break
+    return history
+
+
 def profile(uid: int) -> dict:
     with get_db_session() as db:
-        return _profile(db, uid)
+        current = _profile(db, uid)
+        return {**current, "account_history": _account_history(db, uid)}
 
 
 def edit(uid: int, expected_version: int, field: str, value: str) -> dict:
