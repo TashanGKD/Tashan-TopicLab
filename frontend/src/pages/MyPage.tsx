@@ -5,7 +5,7 @@ import LibraryPageLayout from '../components/LibraryPageLayout'
 const myEntries = [
   {
     title: '修改账号信息',
-    description: '前往他山统一认证，修改昵称、手机号和通知邮箱，管理关联网站。',
+    description: '前往他山统一认证，修改个人资料、手机号、邮箱和密码，管理关联网站。',
     to: '/sso/account',
   },
   {
